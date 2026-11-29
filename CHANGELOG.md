@@ -1,5 +1,52 @@
 # Changelog
 
+## v2.13.2
+
+- **The Strata pin is v0.2.23** (was v0.2.18; `STRATA_COMMIT` `4560d03`).
+  Nodes on the kv_share fork are not affected.
+  - **CUDA:** `STRATA_CUDA_IMAGE` is upstream's
+    `ghcr.io/niko1221/strata:0.2.23-cuda13`, by digest. Its Qwen engine is
+    0.1.69: **a model on this image changes its JSON's `exe` and `lib_dirs`
+    from `…/engine/0.1.64-linux-x86_64-cuda-cuda13` to
+    `…/engine/0.1.69-linux-x86_64-cuda-cuda13`**. The image's
+    `/opt/strata/terminal/COMMIT` (`199989c`) is a build upstream has not
+    published; its server differs from the tag in one line (the tag also sizes
+    a custom model file, `custom_models.own_path_inputs`), which a viiwork
+    model never uses.
+  - **gfx906 needs a patch again**: `docker/strata/gfx906-v0.2.23.patch` adds
+    three HIP aliases (`cudaDeviceGetP2PAttribute`,
+    `cudaDevP2PAttrNativeAtomicSupported`, `cudaDeviceGetPCIBusId`) that the
+    new `peer_experts.cpp` calls, and the build passes
+    `-DSTRATA_BUILD_INKLING=OFF`: the Inkling-2-Mini engine (0.2.19+) is on by
+    default and enables CUDA in a gfx906 build, so configure stopped at
+    "Failed to find nvcc" (upstream's own `docs/AMD_HIP.md` command fails the
+    same way). Only `strata` is built. Paths are unchanged from v0.2.18.
+  - **Upstream changes an operator will notice** (0.2.19-0.2.23): a request
+    with no sampling on an `--mtp` model uses the model card's sampling again
+    (0.2.22, #7070; since 0.2.20 it ran greedy); one accuracy fix in Qwen's
+    prompt reading that can change answers after a few tokens (0.2.21, #6776);
+    long-prompt NaN fixes at 24k-45k tokens (0.2.20, #6431). Inkling-2-Mini and
+    Hy4-Flash are engines viiwork has not run.
+  - **Served on gfx906 on 2026-11-29** (gb3, Qwen3.8-Flash-Next IQ3_XXS, one
+    backend on five Radeon VIIs, 262,144 context, MTP; JSON unchanged from
+    v0.2.18): needles at 43k, 161k and three at about 200k tokens all correct,
+    prompts read at 866 to 988 tok/s (v0.2.18: 841 to 994), decode 40 to 44
+    tok/s, no GPU reset. The CUDA image builds and starts; no card has served
+    it, and the RTX 5090 nodes stay on the kv_share fork.
+
+- **FreeToken 0.2.3** (was 0.2.1) in `docker/Dockerfile.freetoken`; its
+  kernel-cache wheel `0.2.3+cu130` matches. The image builds; no mesh node runs
+  FreeToken, so it has not served under this release.
+- **Go 1.27.4** (was 1.27.2) in `go.mod` and every Dockerfile, and
+  `golang.org/x/term` v0.48.0 (`x/net` v0.63.0, `x/sync` v0.25.0, `x/sys`
+  v0.50.0 indirect). `memberlist`, `mdns` and `yaml.v3` are current. llama.cpp
+  (b12359) and vLLM (v0.32.0) stay: neither has a patch release on its line.
+- **The kv_share fork moves to Strata v0.2.23** (`v0.2.23-kvx1` on
+  janit/Strata): same session file format and endpoints; engine 0.1.70, so a
+  fork node's JSON names `…/engine/0.1.70-linux-x86_64-cuda-cuda13`. Upstream
+  now fingerprints the MTP drafter differently, so a replica does not cross
+  between a 0.2.13 and a 0.2.23 engine: move a kv_share group's hosts together.
+
 ## v2.13.1
 
 - **The Strata pin is v0.2.18** (was v0.2.15; `STRATA_COMMIT` `6e38f58`).

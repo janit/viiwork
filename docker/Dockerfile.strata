@@ -5,9 +5,12 @@
 #
 # AMD's ROCm no longer ships gfx906 libraries, so the base is the community
 # image upstream itself documents (docs/AMD_HIP.md, "gfx906").
-# v0.2.18 builds unpatched: the two stream-priority aliases in strata_hip.h
-# that docker/strata/gfx906-v0.2.15.patch carried (dflash2.cpp needs them) are
-# upstream since 0.2.17 (the gfx906 build fix, #6246). 0.2.16 replaced the ggml
+# docker/strata/gfx906-<version>.patch carries one fix for v0.2.23: three HIP
+# aliases in strata_hip.h (cudaDeviceGetP2PAttribute,
+# cudaDevP2PAttrNativeAtomicSupported, cudaDeviceGetPCIBusId) that
+# src/core/peer_experts.cpp, new after 0.2.18, uses; without them the engine
+# does not compile. v0.2.18 built unpatched (the two stream-priority aliases
+# the v0.2.15 patch carried are upstream since 0.2.17, #6246). 0.2.16 replaced the ggml
 # and llama.cpp matrix kernels with Strata's own and moved the tree: the engine is
 # built from engine/, and the server, its requirements and its data are in
 # terminal/. v0.2.15 compiled for gfx906 on 2026-11-16 and started; no gfx906
@@ -38,7 +41,7 @@
 ARG STRATA_ROCM_BASE=mixa3607/rocm-gfx906:7.14-complete@sha256:622c025824d465faa0f5e59eea4f723845032011df273c3b11e25031965fc428
 
 # Stage 1: Build viiwork.
-FROM golang:1.27.2 AS go-build
+FROM golang:1.27.4 AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -48,8 +51,8 @@ RUN CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o /viiwork ./c
 
 # Stage 2: Strata, built for gfx906, and the runtime.
 FROM ${STRATA_ROCM_BASE}
-ARG STRATA_VERSION=v0.2.18
-ARG STRATA_COMMIT=6e38f588a646c0ee6948a74afbe670eb75896106
+ARG STRATA_VERSION=v0.2.23
+ARG STRATA_COMMIT=4560d03793482ef367294cfbd86a4df8d5679e72
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -61,19 +64,27 @@ RUN apt-get update \
 # and run as root on a node with the host's PID namespace.
 RUN git clone --depth 1 --branch ${STRATA_VERSION} https://github.com/Niko1221/Strata /opt/strata \
     && test "$(git -C /opt/strata rev-parse HEAD)" = "${STRATA_COMMIT}"
+COPY docker/strata/gfx906-${STRATA_VERSION}.patch /tmp/gfx906.patch
 WORKDIR /opt/strata
-RUN pip3 install --no-cache-dir --break-system-packages -r terminal/requirements.txt
+RUN git apply /tmp/gfx906.patch \
+    && pip3 install --no-cache-dir --break-system-packages -r terminal/requirements.txt
 
 # The engine as docs/AMD_HIP.md builds it, from engine/. What it still takes
 # from ggml is vendored in engine/third_party, so nothing is fetched and no
 # STRATA_GGML_DIR is passed (v0.2.3 needed one). The build directory stays
 # /opt/strata/build-906, the JSON's "exe".
+# STRATA_BUILD_INKLING=OFF: the Inkling-2-Mini engine (0.2.19+) is on by
+# default and its subdirectory enables CUDA whenever STRATA_ENABLE_CUDA is set,
+# which STRATA_HIP_GFX906 does, so the configure stops at "Failed to find nvcc"
+# (upstream's own docs/AMD_HIP.md command fails the same way at v0.2.23). Only
+# the `strata` binary is built here.
 RUN cmake -S engine -B build-906 -G Ninja \
         -DSTRATA_HIP_GFX906=ON -DCMAKE_HIP_ARCHITECTURES=gfx906 \
         -DSTRATA_BUILD_TESTS=OFF \
+        -DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF \
         -DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang \
         -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
-    && ninja -C build-906 strata \
+    && ninja -k 0 -C build-906 strata \
     && test -x build-906/strata
 
 COPY --from=go-build /viiwork /usr/local/bin/

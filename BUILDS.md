@@ -182,7 +182,7 @@ installed release resolves to the published
 ## `docker/Dockerfile.strata` and `docker/Dockerfile.strata-cuda`
 
 [Strata](https://github.com/Niko1221/Strata) at the tag `STRATA_VERSION` pins in
-`docker/pins.env` (currently `v0.2.18`), with `viiwork` added. Two files rather
+`docker/pins.env` (currently `v0.2.23`), with `viiwork` added. Two files rather
 than one with a build argument, because the gfx906 image compiles the engine
 and the CUDA image does not, and the two lay Strata out differently: the
 model's block and the JSON name different paths on each
@@ -205,27 +205,49 @@ has the table).
   `/opt/strata` up to v0.2.15). Upstream's Terminal and engine packages are
   release archives this build does not make; the system Python with
   `terminal/requirements.txt` runs the server.
-- **No patch since v0.2.18.** Up to v0.2.15 `docker/strata/gfx906-<version>.patch`
-  added HIP aliases in `strata_hip.h` for `cudaDeviceGetStreamPriorityRange`
-  and `cudaStreamCreateWithPriority`, which `dflash2.cpp` (new in 0.2) calls on
-  every build; upstream has carried them since 0.2.17 (#6246). If a later
-  release needs a patch again, copy and `git apply` it in the Dockerfile as
-  `docker/strata/gfx906-${STRATA_VERSION}.patch`; `scripts/pins_test.sh`
-  checks that a file the Dockerfile names exists.
-- **v0.2.18 compiles for gfx906 but is not yet served on a card.** Upstream
-  says the gfx906 build is community-tested: its maintainers have no gfx906
-  card. 0.2.16 replaced the ggml and llama.cpp matrix kernels with Strata's
-  own (what is left of ggml is vendored under `engine/third_party`, so the
-  build fetches nothing). v0.1.45 served
-  Qwen3.8-Flash-Next under viiwork on 2026-10-18, one backend on four Radeon
-  VIIs and an MI60 (a 104k-token prompt read at 959 tok/s).
+- **One patch at v0.2.23**, `docker/strata/gfx906-v0.2.23.patch`: HIP
+  aliases in `strata_hip.h` for `cudaDeviceGetP2PAttribute`,
+  `cudaDevP2PAttrNativeAtomicSupported` and `cudaDeviceGetPCIBusId`, which
+  `src/core/peer_experts.cpp` (new after 0.2.18) calls. v0.2.18 built
+  unpatched; up to v0.2.15 a patch carried the two stream-priority aliases
+  `dflash2.cpp` needs, upstream since 0.2.17 (#6246). The Dockerfile copies and
+  `git apply`s `docker/strata/gfx906-${STRATA_VERSION}.patch`;
+  `scripts/pins_test.sh` checks that the file exists. Ninja runs with `-k 0`, so
+  a release that needs more aliases lists every missing one in one build.
+- **`-DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF`.** The
+  Inkling-2-Mini engine (0.2.19+) is on by default, and its subdirectory
+  enables CUDA whenever `STRATA_ENABLE_CUDA` is on, which `STRATA_HIP_GFX906`
+  turns on; configure then stops at "Failed to find nvcc". Upstream's own
+  `docs/AMD_HIP.md` command fails the same way at v0.2.23. Only `strata` is
+  built.
+- **v0.2.23 served on gfx906 on 2026-11-29**: gb3, same model and layout as
+  v0.2.18 below, JSON unchanged. Loaded in about 320 s; needles at 43k / 161k
+  tokens and three back-to-back at 200k-203k all correct (prompt read 870 /
+  988 / 966, 884, 866 tok/s, decode 40-44 tok/s), no GPU reset, no respawn.
+  The image was built on gb3 itself (4 cores, about 10 minutes with the base
+  cached); a `docker save` over the tailnet from another site ran at 0.6 MB/s.
+- **v0.2.18 served on gfx906 on 2026-11-22**: gb3, Qwen3.8-Flash-Next
+  IQ3_XXS as one backend on five Radeon VIIs at 150 W, 262,144 context, MTP.
+  Loaded in about 330 s; needles at 117k / 148k / 200k tokens correct (prompt
+  read 994 / 905 / 841 tok/s, decode 36-43 tok/s), then 33 minutes of
+  back-to-back ~200k-token prompts with no GPU reset. The GPU hangs gb3 had
+  under v0.1.40.1 (queue preemption failed, reset failed, host hung) are two
+  bad cards, not the engine: one of them (`1c:00.0`) hung the same way under
+  v0.2.18 too (`configs/private/gb3/README.md`). Upstream calls the gfx906 build
+  community-tested: its maintainers have no gfx906 card. 0.2.16 replaced the
+  ggml and llama.cpp matrix kernels with Strata's own (what is left of ggml is
+  vendored under `engine/third_party`, so the build fetches nothing). v0.1.45
+  served Qwen3.8-Flash-Next under viiwork on 2026-10-18, one backend on four
+  Radeon VIIs and an MI60 (a 104k-token prompt read at 959 tok/s).
 - The image has no group named `render`. Give the container the host's render
   group by number, as `docker/compose.strata.yaml` does (`RENDER_GID`); with
   the name the container does not start.
 
 **`Dockerfile.strata-cuda` sits on upstream's CUDA image of the pin.**
-`STRATA_CUDA_IMAGE` is `ghcr.io/niko1221/strata:0.2.18-cuda13`, held by
-digest; its `/opt/strata/terminal/COMMIT` is `STRATA_COMMIT`. `viiwork` is
+`STRATA_CUDA_IMAGE` is `ghcr.io/niko1221/strata:0.2.23-cuda13`, held by
+digest; its `/opt/strata/terminal/COMMIT` is normally `STRATA_COMMIT`, but
+0.2.23's reads `199989c`, a build upstream has not published, whose server
+differs from the tag in one line (custom model sizing, unused by viiwork). `viiwork` is
 added to it, as in `Dockerfile.vllm`; nothing else is compiled, and the legacy
 builder works. Upstream publishes these images some time after a release,
 and 0.2.14 and 0.2.15 had none. For such a release `make docker-strata-cuda-base`
@@ -241,7 +263,7 @@ archive must also be `STRATA_CUDA_ENGINE_SHA256`), builds with upstream's
 - **The layout is upstream's 0.2 one**: the server and its Python in the
   Terminal (`strata: {dir: /opt/strata/terminal, python:
   /opt/strata/terminal/python/bin/python3}`) and the engine in a component
-  package, `/opt/strata/components/engine/0.1.64-linux-x86_64-cuda-cuda13/`,
+  package, `/opt/strata/components/engine/0.1.69-linux-x86_64-cuda-cuda13/`,
   which is the JSON's `exe` directory and its `lib_dirs`. With the 0.1.x
   paths (`/opt/strata`, `/opt/strata/.venv/bin/python`,
   `/opt/strata/engine/strata`) the backend dies at launch: **moving a CUDA
