@@ -19,7 +19,12 @@ check "Dockerfile.rocm LLAMA_CPP_VERSION" "$(sed -n 's/^ARG LLAMA_CPP_VERSION=//
 check "Dockerfile.vllm VLLM_VERSION" "$(sed -n 's/^ARG VLLM_VERSION=//p' docker/Dockerfile.vllm)" "$VLLM_VERSION"
 check "Dockerfile.strata STRATA_VERSION" "$(sed -n 's/^ARG STRATA_VERSION=//p' docker/Dockerfile.strata)" "$STRATA_VERSION"
 check "Dockerfile.strata STRATA_COMMIT" "$(sed -n 's/^ARG STRATA_COMMIT=//p' docker/Dockerfile.strata)" "$STRATA_COMMIT"
-check "Dockerfile.strata STRATA_ROCM_BASE" "$(sed -n 's/^ARG STRATA_ROCM_BASE=//p' docker/Dockerfile.strata)" "$STRATA_ROCM_BASE"
+check "Dockerfile.strata STRATA_QWEN4_REPO" "$(sed -n 's/^ARG STRATA_QWEN4_REPO=//p' docker/Dockerfile.strata)" "$STRATA_QWEN4_REPO"
+check "Dockerfile.strata STRATA_QWEN4_COMMIT" "$(sed -n 's/^ARG STRATA_QWEN4_COMMIT=//p' docker/Dockerfile.strata)" "$STRATA_QWEN4_COMMIT"
+check "Dockerfile.strata-cuda STRATA_QWEN4_REPO" "$(sed -n 's/^ARG STRATA_QWEN4_REPO=//p' docker/Dockerfile.strata-cuda)" "$STRATA_QWEN4_REPO"
+check "Dockerfile.strata-cuda STRATA_QWEN4_COMMIT" "$(sed -n 's/^ARG STRATA_QWEN4_COMMIT=//p' docker/Dockerfile.strata-cuda)" "$STRATA_QWEN4_COMMIT"
+check "Dockerfile.strata GFX906_ROCM_BASE" "$(sed -n 's/^ARG GFX906_ROCM_BASE=//p' docker/Dockerfile.strata)" "$GFX906_ROCM_BASE"
+check "Dockerfile.rocm GFX906_ROCM_BASE" "$(sed -n 's/^ARG GFX906_ROCM_BASE=//p' docker/Dockerfile.rocm)" "$GFX906_ROCM_BASE"
 check "Dockerfile.strata-cuda STRATA_CUDA_IMAGE" "$(sed -n 's/^ARG STRATA_CUDA_IMAGE=//p' docker/Dockerfile.strata-cuda)" "$STRATA_CUDA_IMAGE"
 v=${STRATA_VERSION#v}
 # Upstream's image (<repo>:<version>-cuda13@sha256:...) or the local one

@@ -1,11 +1,28 @@
 # Stage 1: Build llama.cpp with ROCm/gfx906
-# Pinned to ROCm 6.2.4 -- last version with reliable gfx906 support
-FROM rocm/dev-ubuntu-24.04:6.2.4-complete AS llama-build
-RUN apt-get update && apt-get install -y cmake git
+#
+# The base is ROCm 7.14 from the community gfx906 image viiwork-strata already
+# uses (GFX906_ROCM_BASE in pins.env, held by digest): AMD's own ROCm images
+# stopped shipping gfx906 libraries, and llama.cpp refuses ROCm older than 6.3
+# since b12414 (#31617), so the 6.2.4 base this file used up to v2.13 cannot
+# build the pin. b12973 on this base, on Radeon VIIs (2026-12-04):
+# Qwen4-35B-A3B, Qwen3.8-27B Q6_K on two cards (20 tok/s decode) and
+# granite-4.2-8b on one (58 tok/s) answer correctly, tool calls included.
+# Flint ran on llama.cpp b11804 on the same ROCm (docs/models.md).
+ARG GFX906_ROCM_BASE=mixa3607/rocm-gfx906:7.14-complete@sha256:622c025824d465faa0f5e59eea4f723845032011df273c3b11e25031965fc428
+FROM ${GFX906_ROCM_BASE} AS llama-build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates cmake git \
+    && rm -rf /var/lib/apt/lists/*
 # Pin llama.cpp to a known-good release to prevent upstream breakage.
-# b12359 (2026-11-13) is llama.cpp v1.0.0, a release (a Mac downloads the same
-# build). Upstream published no CUDA or Vulkan images for it, so those sit on
-# the first build after it that has them (LLAMA_CPP_IMAGE_BUILD in pins.env).
+# b12973 (2026-12-03) is the first pin to run Qwen4-35B-A3B (qwen4exp needs
+# b12969 or later; GCN sparse attention landed in b12852). A Mac downloads the
+# same build, and upstream publishes its CUDA and Vulkan images
+# (LLAMA_CPP_IMAGE_BUILD in pins.env). The previous pin, b12359, was
+# llama.cpp v1.0.0; b12973 keeps the slot save file at version 4 and
+# GGML_TYPE_COUNT at 44, so the kv_share parser reads both (no replica has
+# been carried between them). By b12973 upstream declares the HIP FP8 type
+# without a version guard, so the sed below finds nothing to change (kept for
+# an older pin).
 # It carries everything b11804 did - the wave64 mul_mat_id reduction fix
 # (#30836, MoE on gfx906), the server's SWA checkpoint fix (#30666), Kolibri-1
 # (#30673), hybrid DeltaNet (Qwen3.5/3.6 arches) and MTP speculative decoding -
@@ -21,7 +38,7 @@ RUN apt-get update && apt-get install -y cmake git
 # Do not drop this below b10430: the previous b9222 pin cannot load Qwen3.8-27B,
 # which the README recommends, and fails at load with "unknown model
 # architecture" rather than anything self-explanatory.
-ARG LLAMA_CPP_VERSION=b12359
+ARG LLAMA_CPP_VERSION=b12973
 RUN git clone --branch ${LLAMA_CPP_VERSION} --depth 1 \
     https://github.com/ggml-org/llama.cpp /llama.cpp
 WORKDIR /llama.cpp
@@ -33,7 +50,8 @@ RUN sed -i 's/#if HIP_VERSION >= 60200000/#if HIP_VERSION >= 99999999/' \
 # be 1 and `llama-server --version` would say "build 1": the node then
 # publishes engine_version "b1". The pin is the build number.
 RUN cmake -B build -DGGML_HIP=ON -DAMDGPU_TARGETS=gfx906 \
-    -DLLAMA_BUILD_NUMBER="${LLAMA_CPP_VERSION#b}" \
+    -DLLAMA_BUILD_NUMBER="${LLAMA_CPP_VERSION#b}" -DLLAMA_CURL=OFF \
+    -DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
     && cmake --build build --target llama-server llama-perplexity -j$(nproc)
 # Smoke test: verify binary runs and can find HIP runtime
 RUN ldd /llama.cpp/build/bin/llama-server    && /llama.cpp/build/bin/llama-server    --help > /dev/null
@@ -49,7 +67,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
 
 # Stage 3: Runtime
-FROM rocm/dev-ubuntu-24.04:6.2.4-complete
+FROM ${GFX906_ROCM_BASE}
 RUN apt-get update && apt-get install -y --no-install-recommends ipmitool && rm -rf /var/lib/apt/lists/*
 COPY --from=llama-build /llama.cpp/build/bin/llama-server    /usr/local/bin/
 COPY --from=llama-build /llama.cpp/build/bin/llama-perplexity /usr/local/bin/

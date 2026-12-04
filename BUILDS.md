@@ -27,10 +27,13 @@ that silently meant "llama.cpp for gfx906" as though no other kind existed.
 ## `docker/Dockerfile.rocm`
 
 Standard upstream llama.cpp from `ggml-org/llama.cpp`, pinned to a release tag
-(currently `b12359`, llama.cpp v1.0.0, which carries Kolibri-1, Qwen3.5/3.6/3.8 hybrid DeltaNet support and
-MTP speculative decoding) and patched for the gfx906 FP8 header
-incompatibility. Built on `rocm/dev-ubuntu-24.04:6.2.4-complete` — the last
-ROCm with reliable gfx906 support.
+(currently `b12973`, after llama.cpp v1.0.0, which carries Kolibri-1, Qwen3.5/3.6/3.8 hybrid DeltaNet support,
+MTP speculative decoding and Qwen4-35B-A3B, which needs `b12969` or later) and patched for the gfx906 FP8 header
+incompatibility. Built on ROCm 7.14 from the community gfx906 image
+(`GFX906_ROCM_BASE` in `docker/pins.env`), the base `Dockerfile.strata` uses.
+Up to v2.13 it was `rocm/dev-ubuntu-24.04:6.2.4-complete`, the last AMD ROCm
+with gfx906 libraries, but llama.cpp refuses ROCm older than 6.3 since
+`b12414`, and Qwen4-35B-A3B needs `b12969`.
 
 **`--no-mmap` is gone in `b11371`.** `--mmap`, `--no-mmap`, `--mlock` and
 `--direct-io` were deprecated in favour of `--load-mode` and then removed; the
@@ -192,10 +195,9 @@ has the table).
 **`Dockerfile.strata` is the gfx906 build** (Radeon VII, Instinct MI50 / MI60).
 
 - **The base is a community image**, `mixa3607/rocm-gfx906:7.14-complete`
-  (pinned by digest as `STRATA_ROCM_BASE` in `docker/pins.env`), the one
+  (pinned by digest as `GFX906_ROCM_BASE` in `docker/pins.env`), the one
   upstream's own `docs/AMD_HIP.md` documents. AMD's ROCm no longer ships
-  gfx906 libraries, so this image does not sit on the ROCm 6.2.4 base the
-  llama.cpp image uses.
+  gfx906 libraries. Since v2.14.0 the llama.cpp image sits on the same base.
 - **The checkout is `/opt/strata`**, built in place as `docs/AMD_HIP.md`
   does (`cmake -S engine`, since upstream moved the tree into `engine/`,
   `terminal/`, `tools/` and `docs/` at 0.2.16). The engine is

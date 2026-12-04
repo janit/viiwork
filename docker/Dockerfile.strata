@@ -38,7 +38,7 @@
 #     render group by number (docker/compose.strata.yaml).
 
 # Global scope, so the runtime stage's FROM can read it.
-ARG STRATA_ROCM_BASE=mixa3607/rocm-gfx906:7.14-complete@sha256:622c025824d465faa0f5e59eea4f723845032011df273c3b11e25031965fc428
+ARG GFX906_ROCM_BASE=mixa3607/rocm-gfx906:7.14-complete@sha256:622c025824d465faa0f5e59eea4f723845032011df273c3b11e25031965fc428
 
 # Stage 1: Build viiwork.
 FROM golang:1.27.4 AS go-build
@@ -50,7 +50,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
 
 # Stage 2: Strata, built for gfx906, and the runtime.
-FROM ${STRATA_ROCM_BASE}
+FROM ${GFX906_ROCM_BASE}
 ARG STRATA_VERSION=v0.2.23
 ARG STRATA_COMMIT=4560d03793482ef367294cfbd86a4df8d5679e72
 
@@ -86,6 +86,33 @@ RUN cmake -S engine -B build-906 -G Ninja \
         -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
     && ninja -k 0 -C build-906 strata \
     && test -x build-906/strata
+
+# Qwen4-35B-A3B (qwen4exp at the q4_lite shape) is not in a Strata release:
+# it runs on Niko1221/Strata#7774, pinned by commit, as a second tree beside
+# the release. The engine compiles one model shape at a time
+# (-DSTRATA_GEOMETRY), and the PR's server is needed too, since only it knows
+# the model's `qwen4` tokenizer rule. A Qwen4 model names
+# /opt/strata-qwen4/build-906/strata as its JSON's "exe" and
+# models[].strata.dir /opt/strata-qwen4/terminal; every other model keeps
+# /opt/strata. The PR's Python requirements are the release's, line for line.
+# Only the binary is kept: it links nothing from its build directory.
+ARG STRATA_QWEN4_REPO=https://github.com/saatvik-viniak/Strata
+ARG STRATA_QWEN4_COMMIT=bd90b8c5262b70b4933fdfbf024b408eaa9e6f80
+RUN git clone --quiet --filter=blob:none ${STRATA_QWEN4_REPO} /opt/strata-qwen4 \
+    && git -C /opt/strata-qwen4 checkout --quiet ${STRATA_QWEN4_COMMIT} \
+    && test "$(git -C /opt/strata-qwen4 rev-parse HEAD)" = "${STRATA_QWEN4_COMMIT}"
+WORKDIR /opt/strata-qwen4
+RUN git apply /tmp/gfx906.patch \
+    && cmake -S engine -B /tmp/build-906-q4 -G Ninja \
+        -DSTRATA_HIP_GFX906=ON -DCMAKE_HIP_ARCHITECTURES=gfx906 \
+        -DSTRATA_BUILD_TESTS=OFF \
+        -DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF \
+        -DSTRATA_GEOMETRY=q4_lite \
+        -DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang \
+        -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
+    && ninja -k 0 -C /tmp/build-906-q4 strata \
+    && install -D -m 0755 /tmp/build-906-q4/strata build-906/strata \
+    && rm -rf /tmp/build-906-q4 .git
 
 COPY --from=go-build /viiwork /usr/local/bin/
 

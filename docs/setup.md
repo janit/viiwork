@@ -13,7 +13,7 @@ under a user LaunchAgent: see [On a Mac](#on-a-mac).
 **Linux, AMD Radeon VII, MI50 or MI60 (gfx906)** — the reference fleet:
 
 - The in-kernel `amdgpu` driver (`/dev/kfd` exists). No ROCm on the host: the
-  wizard reads the cards from the kernel's KFD topology, and ROCm 6.2.4 is in
+  wizard reads the cards from the kernel's KFD topology, and ROCm 7.14 is in
   the image.
 - Docker Engine with the Compose v2 plugin.
 - A checkout of the release to build the ROCm image from: gfx906 has no

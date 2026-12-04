@@ -148,3 +148,24 @@ does not apply to it. With `think` unset:
 `"think": true` gives the same stream. To avoid thinking altogether, send
 `"reasoning_effort": "none"`; to bound it for every client, set
 `"reasoning_budget_tokens"` in the Strata JSON.
+
+## Qwen4-35B-A3B
+
+Qwen4-35B-A3B thinks by default and takes four levels in `reasoning_effort`:
+`off`, `low`, `high` and `xhigh`. llama.cpp and Strata both honour the field
+and both return the reasoning in `reasoning_content`, apart from the answer,
+so the rules above apply unchanged: with `think` unset the reply carries the
+answer alone, and `"think": true` keeps the reasoning.
+
+Measured through a node on 2026-12-04, one short arithmetic question, both
+engines:
+
+| Request | Reply tokens, llama.cpp | Reply tokens, Strata |
+|---|---:|---:|
+| no `think`, no `reasoning_effort` | 31 (reasoning dropped) | 65 (reasoning dropped) |
+| `"reasoning_effort": "off"` | 6 | 6 |
+| `"low"`, `"high"`, `"xhigh"` with `"think": true` | 24, 33, 73 | 28, 25, 27 |
+
+`off` is the setting for short replies: it skips the reasoning instead of
+hiding it, so its tokens are never spent. The levels differ little on an easy
+question; they matter on hard ones.

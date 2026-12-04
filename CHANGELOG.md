@@ -1,5 +1,53 @@
 # Changelog
 
+## v2.14.0
+
+- **Qwen4-35B-A3B** runs on two engines, at 262,144 tokens per slot and more.
+  Benchmarks, configs and the Strata preparation steps are in
+  [docs/models.md](docs/models.md#qwen4-35b-a3b); thinking levels in
+  [docs/thinking-models.md](docs/thinking-models.md#qwen4-35b-a3b). FreeToken
+  has no release that loads it, and the pinned vLLM image does not either.
+  - **llama.cpp:** the pin is **b12973** (was b12359, v1.0.0), the first build
+    whose `qwen4exp` reads Qwen4's shape (it needs b12969). Upstream publishes
+    CUDA and Vulkan images for it, so `LLAMA_CPP_IMAGE_BUILD` is the pin itself
+    (was b12375), and a Mac fetches the same build (`LLAMA_CPP_MACOS_SHA256`
+    changes with it). No `llama-server` flag was removed between the two builds;
+    the slot save file stays at version 4 and `GGML_TYPE_COUNT` at 44, so the
+    kv_share parser reads both (a replica has not been carried between them).
+  - **Strata:** no release loads it; Niko1221/Strata#7774 does. Both Strata
+    images build that PR, pinned by commit (`STRATA_QWEN4_REPO`,
+    `STRATA_QWEN4_COMMIT` in `docker/pins.env`; bd90b8c on
+    saatvik-viniak/Strata), into **`/opt/strata-qwen4`**, beside the release in
+    `/opt/strata`, with its own server: the release's server refuses Qwen4's
+    tokenizer. The engine is compiled for that model's shape alone
+    (`-DSTRATA_GEOMETRY=q4_lite`). On gfx906 the v0.2.23 patch applies to the PR
+    unchanged; the CUDA image compiles it for sm_86, 89 and 120 in a CUDA 13
+    stage and loads the release engine's CUDA libraries (`lib_dirs`). A Qwen4
+    model names `/opt/strata-qwen4/build-906/strata` (gfx906) or
+    `/opt/strata-qwen4/build/strata` (CUDA) as its JSON's `exe` and
+    `strata.dir: /opt/strata-qwen4/terminal`; every other model is unchanged.
+    The two pins and the tree go once a Strata release carries the model.
+    Both images served it under a node: the CUDA one on an RTX 5090 (four
+    262k slots, healthy in 45 s), the gfx906 one on two Radeon VIIs.
+  - **Measured** (one slot unless noted, every needle up to 255,903 tokens
+    found): on one RTX 5090, llama.cpp decodes 192 tok/s and reads 7,758 tok/s
+    at 255k, Strata 246 and 7,217, and Strata holds four 262k slots in 31 GB;
+    on two RTX 4090, llama.cpp 130 and 6,753, or four slots at q8_0 KV; on two
+    Radeon VIIs, llama.cpp 33 and 535 (at 213k), Strata 47 and 513.
+- **The gfx906 llama.cpp image (`viiwork`, `docker/Dockerfile.rocm`) moves to
+  ROCm 7.14**, from AMD's ROCm 6.2.4: llama.cpp refuses ROCm older than 6.3
+  since b12414 (#31617), and AMD's own images stopped carrying gfx906 after
+  6.2.4. The base is the community `mixa3607/rocm-gfx906:7.14-complete` that
+  `viiwork-strata` already sits on, by digest. Its pin is renamed
+  **`GFX906_ROCM_BASE`** (was `STRATA_ROCM_BASE`), and so is the build
+  argument of `docker/Dockerfile.strata`: a build that passes
+  `--build-arg STRATA_ROCM_BASE=…` must rename it. On Radeon VIIs, b12973 on
+  this base answered correctly with Qwen4-35B-A3B, Qwen3.8-27B Q6_K (20 tok/s
+  decode on two cards; the table in docs/models.md has about 15 for an older
+  build) and granite-4.2-8b (58 tok/s on one), tool calls included.
+  Upstream also dropped the FP8 version guard the Dockerfile's `sed` edits,
+  so that line now changes nothing; it is kept for an older pin.
+
 ## v2.13.2
 
 - **The Strata pin is v0.2.23** (was v0.2.18; `STRATA_COMMIT` `4560d03`).

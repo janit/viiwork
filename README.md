@@ -147,7 +147,7 @@ models:
 | `llamacpp` | `llama-server` (reference) | CPU or GPU |
 | `vllm` | `vllm serve` | tensor-parallel across its cards |
 | `freetoken` | `ft serve` | one card per process, MoE experts in host RAM |
-| `strata` | `python -m serve.server` (Strata) | one model family, layers split across a backend's cards |
+| `strata` | `python -m serve.server` (Strata) | Qwen3.8-Flash-Next and Qwen4-35B-A3B, layers split across a backend's cards |
 
 All four can run on one node. Adding an engine is one package plus one line.
 → [docs/adding-an-engine.md](docs/adding-an-engine.md)
@@ -157,9 +157,13 @@ All four can run on one node. Adding an engine is one package plus one line.
 - **gfx906 rule:** a dense model that doesn't fit one card costs ~3× throughput
 - **FreeToken exception:** big sparse MoE models on a single card, at the cost
   of load time
-- **Strata:** one sparse MoE family (Qwen3.8-Flash-Next) with its layers split
-  across a backend's cards and the experts in host RAM; runs on gfx906 →
+- **Strata:** sparse MoE models (Qwen3.8-Flash-Next, and Qwen4-35B-A3B from an
+  unmerged PR) with their layers split across a backend's cards and the experts
+  in host RAM; runs on gfx906 →
   [models](docs/models.md#strata-one-moe-family-across-several-cards)
+- **Qwen4-35B-A3B** at 262,144 tokens per slot on llama.cpp and Strata: 192 and
+  246 tok/s decode on one RTX 5090, 33 and 47 on two Radeon VIIs →
+  [models](docs/models.md#qwen4-35b-a3b)
 
 What the Radeon VII hosts served on 2026-09-13:
 
