@@ -1,5 +1,24 @@
 # Changelog
 
+## v2.15.1
+
+- **kv_share runs on Qwen4-35B-A3B.** The kv_share fork moves to Strata
+  v0.2.28 (`v0.2.28-kvx4` on janit/Strata, branch `kvx`) and builds the
+  Qwen4 shape engine from the patched tree (`build.sh v0.2.28 --shape
+  q4_lite`): upstream ships that engine only as the signed `strata-q4-lite`
+  package, which has no session endpoints, so a Qwen4 host on it shares
+  nothing. A kv_share host's Qwen4 JSON names the image's own engine,
+  `…/shapes/q4_lite/engine/0.1.75.0-linux-x86_64-cuda-cuda13`, and the engine
+  version is in Strata's fingerprint: move a group's hosts together, and start
+  a group that leaves the feed's engine empty. The fork's build also puts
+  install-RPATH flags on v0.2.28's cmake lines, whose binaries otherwise carry
+  the build machine's CUDA directory and fail packaging.
+- Measured on the two RTX 5090 hosts (group `qwen4-5090`, 1 GbE): a
+  45,000-token session's replica is 640 MB, the spill host served the next
+  turn with 44,996 of 45,036 prompt tokens from the imported copy, and its
+  published import cost is 40 ms per 1000 tokens. No viiwork code changed:
+  the node's kv_share is the one v2.11 shipped.
+
 ## v2.15.0
 
 - **Claude Code works against the fleet: a node serves Anthropic's Messages
