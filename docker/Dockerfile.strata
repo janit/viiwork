@@ -5,11 +5,13 @@
 #
 # AMD's ROCm no longer ships gfx906 libraries, so the base is the community
 # image upstream itself documents (docs/AMD_HIP.md, "gfx906").
-# docker/strata/gfx906-<version>.patch carries one fix for v0.2.23: three HIP
-# aliases in strata_hip.h (cudaDeviceGetP2PAttribute,
-# cudaDevP2PAttrNativeAtomicSupported, cudaDeviceGetPCIBusId) that
-# src/core/peer_experts.cpp, new after 0.2.18, uses; without them the engine
-# does not compile. v0.2.18 built unpatched (the two stream-priority aliases
+# docker/strata/gfx906-<version>.patch carries what v0.2.28 needs to compile:
+# four HIP aliases in strata_hip.h (cudaDeviceGetP2PAttribute,
+# cudaDevP2PAttrNativeAtomicSupported and cudaDeviceGetPCIBusId for
+# src/core/peer_experts.cpp, new after 0.2.18; cudaErrorInvalidValue for
+# src/prefill/gdn_chunk.cu, new after 0.2.23), and an include of the runtime in
+# kernels/kv_fp8.hpp (new after 0.2.23), whose __forceinline__ clang HIP does
+# not define before it, as nvcc does. v0.2.18 built unpatched (the two stream-priority aliases
 # the v0.2.15 patch carried are upstream since 0.2.17, #6246). 0.2.16 replaced the ggml
 # and llama.cpp matrix kernels with Strata's own and moved the tree: the engine is
 # built from engine/, and the server, its requirements and its data are in
@@ -51,8 +53,8 @@ RUN CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o /viiwork ./c
 
 # Stage 2: Strata, built for gfx906, and the runtime.
 FROM ${GFX906_ROCM_BASE}
-ARG STRATA_VERSION=v0.2.23
-ARG STRATA_COMMIT=4560d03793482ef367294cfbd86a4df8d5679e72
+ARG STRATA_VERSION=v0.2.28
+ARG STRATA_COMMIT=e654c31512de7dce66cd767c210ffb28d8e26fb9
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -87,23 +89,14 @@ RUN cmake -S engine -B build-906 -G Ninja \
     && ninja -k 0 -C build-906 strata \
     && test -x build-906/strata
 
-# Qwen4-35B-A3B (qwen4exp at the q4_lite shape) is not in a Strata release:
-# it runs on Niko1221/Strata#7774, pinned by commit, as a second tree beside
-# the release. The engine compiles one model shape at a time
-# (-DSTRATA_GEOMETRY), and the PR's server is needed too, since only it knows
-# the model's `qwen4` tokenizer rule. A Qwen4 model names
-# /opt/strata-qwen4/build-906/strata as its JSON's "exe" and
-# models[].strata.dir /opt/strata-qwen4/terminal; every other model keeps
-# /opt/strata. The PR's Python requirements are the release's, line for line.
-# Only the binary is kept: it links nothing from its build directory.
-ARG STRATA_QWEN4_REPO=https://github.com/saatvik-viniak/Strata
-ARG STRATA_QWEN4_COMMIT=bd90b8c5262b70b4933fdfbf024b408eaa9e6f80
-RUN git clone --quiet --filter=blob:none ${STRATA_QWEN4_REPO} /opt/strata-qwen4 \
-    && git -C /opt/strata-qwen4 checkout --quiet ${STRATA_QWEN4_COMMIT} \
-    && test "$(git -C /opt/strata-qwen4 rev-parse HEAD)" = "${STRATA_QWEN4_COMMIT}"
-WORKDIR /opt/strata-qwen4
-RUN git apply /tmp/gfx906.patch \
-    && cmake -S engine -B /tmp/build-906-q4 -G Ninja \
+# Qwen4-35B-A3B (qwen4exp at the q4_lite shape) is in the release since 0.2.26
+# (upstream ships it as the separate `strata-q4-lite` engine package). The
+# engine compiles one model shape at a time (-DSTRATA_GEOMETRY), so the same
+# checkout is built a second time for it, into /opt/strata/build-906-q4. A
+# Qwen4 model names /opt/strata/build-906-q4/strata as its JSON's "exe"; the
+# server, /opt/strata/terminal, is the same for every model. Only the binary is
+# kept: it links nothing from its build directory.
+RUN cmake -S engine -B /tmp/build-906-q4 -G Ninja \
         -DSTRATA_HIP_GFX906=ON -DCMAKE_HIP_ARCHITECTURES=gfx906 \
         -DSTRATA_BUILD_TESTS=OFF \
         -DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF \
@@ -111,8 +104,8 @@ RUN git apply /tmp/gfx906.patch \
         -DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang \
         -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ \
     && ninja -k 0 -C /tmp/build-906-q4 strata \
-    && install -D -m 0755 /tmp/build-906-q4/strata build-906/strata \
-    && rm -rf /tmp/build-906-q4 .git
+    && install -D -m 0755 /tmp/build-906-q4/strata build-906-q4/strata \
+    && rm -rf /tmp/build-906-q4
 
 COPY --from=go-build /viiwork /usr/local/bin/
 

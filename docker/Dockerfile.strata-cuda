@@ -1,21 +1,21 @@
 # viiwork on Strata, CUDA.
 #
 # Upstream publishes ready-made images (ghcr.io/niko1221/strata:<version>-<flavor>)
-# some time after a release. STRATA_CUDA_IMAGE in docker/pins.env names
-# 0.2.23's cuda13 image by digest; for a release without one (0.2.14, 0.2.15)
+# some time after a release. STRATA_CUDA_IMAGE in docker/pins.env names one by
+# digest when it exists; for a release without one (0.2.14, 0.2.15, 0.2.28)
 # scripts/build-strata-cuda-base.sh (`make docker-strata-cuda-base`) makes the
 # same image from upstream's tools/docker/build.sh and the signed engine
 # package, and the pin names its local tag. This file is then the same shape
 # as Dockerfile.vllm: that image with viiwork dropped in.
-# The release's engine is not compiled here. The cuda13 flavor needs NVIDIA
+# The cuda13 flavor needs NVIDIA
 # driver 580 or newer; its engine is built for sm_75, 86, 89 and 120 (RTX 20
-# to 50, A4000), plus PTX. The one thing compiled is the Qwen4 engine below.
+# to 50, A4000), plus PTX. Nothing is compiled here.
 #
 # The 0.2 layout is not the 0.1.x one. The server and its Python are in the
 # Terminal, so the model's block is
 #   strata: {dir: /opt/strata/terminal, python: /opt/strata/terminal/python/bin/python3}
 # and the engine is an installed component package: the Strata JSON's "exe" is
-#   /opt/strata/components/engine/0.1.69-linux-x86_64-cuda-cuda13/strata
+#   /opt/strata/components/engine/0.1.73-linux-x86_64-cuda-cuda13/strata
 # with that directory in "lib_dirs" (its CUDA libraries are beside it) and
 # "cwd": "/opt/strata/terminal". With the 0.1.x paths the backend dies at launch.
 #
@@ -25,43 +25,13 @@
 # RTX A4000 at 262,144 context, two RTX 4090 and an RTX 5090.
 # nvidia-smi is injected by the container runtime, as in Dockerfile.vllm.
 
-ARG STRATA_CUDA_IMAGE=ghcr.io/niko1221/strata:0.2.23-cuda13@sha256:547f07819a53675a7b04f11a9440ad96d75a3218638a83ca0e508ccb293db7d1
+ARG STRATA_CUDA_IMAGE=strata-cuda-base:0.2.28
 
-# Qwen4-35B-A3B (qwen4exp at the q4_lite shape) is in no Strata release yet:
-# it runs on Niko1221/Strata#7774, pinned by commit, as a second tree,
-# /opt/strata-qwen4, beside the release (see Dockerfile.strata for why the
-# PR's server comes too). The engine is compiled for one model shape
-# (-DSTRATA_GEOMETRY) and links libcudart, libcublas and libcublasLt .so.13,
-# which the release's engine directory already carries, so a Qwen4 model's
-# JSON names that directory in "lib_dirs":
-#   "exe": "/opt/strata-qwen4/build/strata",
-#   "lib_dirs": ["/opt/strata/components/engine/0.1.69-linux-x86_64-cuda-cuda13"],
-#   "cwd": "/opt/strata-qwen4/terminal"
-# and the model's block is
-#   strata: {dir: /opt/strata-qwen4/terminal, python: /opt/strata/terminal/python/bin/python3}
-# The libraries' SONAMEs are linked unresolved (--allow-shlib-undefined): a
-# build container has no driver library, as in upstream llama.cpp's CUDA image.
-ARG STRATA_QWEN4_REPO=https://github.com/saatvik-viniak/Strata
-ARG STRATA_QWEN4_COMMIT=bd90b8c5262b70b4933fdfbf024b408eaa9e6f80
-
-FROM nvidia/cuda:13.0.0-devel-ubuntu24.04 AS strata-qwen4
-ARG STRATA_QWEN4_REPO
-ARG STRATA_QWEN4_COMMIT
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates cmake git ninja-build python3 \
-    && rm -rf /var/lib/apt/lists/*
-RUN git clone --quiet --filter=blob:none ${STRATA_QWEN4_REPO} /opt/strata-qwen4 \
-    && git -C /opt/strata-qwen4 checkout --quiet ${STRATA_QWEN4_COMMIT} \
-    && test "$(git -C /opt/strata-qwen4 rev-parse HEAD)" = "${STRATA_QWEN4_COMMIT}"
-WORKDIR /opt/strata-qwen4
-RUN cmake -S engine -B /tmp/build-q4 -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DSTRATA_ENABLE_CUDA=ON -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_BUILD_TESTS=OFF \
-        -DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF \
-        -DCMAKE_CUDA_ARCHITECTURES="86;89;120" -DSTRATA_GEOMETRY=q4_lite \
-        -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined \
-    && ninja -C /tmp/build-q4 strata \
-    && install -D -m 0755 /tmp/build-q4/strata build/strata \
-    && rm -rf /tmp/build-q4 .git
+# Qwen4-35B-A3B runs on the release's q4_lite shape engine (0.2.26+), which
+# build-strata-cuda-base.sh puts in the base beside the other shape engines:
+#   "exe": "/opt/strata/components/shapes/q4_lite/engine/<package>/strata",
+# with that directory in "lib_dirs". The server is /opt/strata/terminal, as
+# for every model.
 
 FROM golang:1.27.4 AS go-build
 WORKDIR /src
@@ -83,7 +53,6 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ipmitool \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=strata-qwen4 /opt/strata-qwen4 /opt/strata-qwen4
 COPY --from=go-build /viiwork /usr/local/bin/
 
 WORKDIR /

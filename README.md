@@ -157,9 +157,8 @@ All four can run on one node. Adding an engine is one package plus one line.
 - **gfx906 rule:** a dense model that doesn't fit one card costs ~3× throughput
 - **FreeToken exception:** big sparse MoE models on a single card, at the cost
   of load time
-- **Strata:** sparse MoE models (Qwen3.8-Flash-Next, and Qwen4-35B-A3B from an
-  unmerged PR) with their layers split across a backend's cards and the experts
-  in host RAM; runs on gfx906 →
+- **Strata:** sparse MoE models (Qwen3.8-Flash-Next and Qwen4-35B-A3B) with
+  their layers split across a backend's cards and the experts in host RAM; runs on gfx906 →
   [models](docs/models.md#strata-one-moe-family-across-several-cards)
 - **Qwen4-35B-A3B** at 262,144 tokens per slot on llama.cpp and Strata: 192 and
   246 tok/s decode on one RTX 5090, 33 and 47 on two Radeon VIIs →

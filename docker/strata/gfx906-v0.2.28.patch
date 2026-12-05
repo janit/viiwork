@@ -1,0 +1,37 @@
+diff --git a/engine/include/strata/kernels/kv_fp8.hpp b/engine/include/strata/kernels/kv_fp8.hpp
+index 4a5c8447d..131ce3553 100644
+--- a/engine/include/strata/kernels/kv_fp8.hpp
++++ b/engine/include/strata/kernels/kv_fp8.hpp
+@@ -16,6 +16,10 @@
+ #include <cstdint>
+ #include <cstring>
+ 
++#if defined(__HIPCC__)
++#include <cuda_runtime.h>   // __host__ __device__ __forceinline__ under clang HIP, which unlike nvcc does not include it first
++#endif
++
+ #if defined(__HIPCC__)
+ #define STRATA_KVF8_MEMCPY __builtin_memcpy   // clang HIP with the MSVC STL (Windows): std::memcpy is host-only inside a __host__ __device__ function
+ #else
+diff --git a/engine/include/strata/platform/hip_compat/strata_hip.h b/engine/include/strata/platform/hip_compat/strata_hip.h
+index ee9b22599..efa4d04ec 100644
+--- a/engine/include/strata/platform/hip_compat/strata_hip.h
++++ b/engine/include/strata/platform/hip_compat/strata_hip.h
+@@ -27,6 +27,7 @@
+ #define cudaError_t hipError_t
+ #define cudaSuccess hipSuccess
+ #define cudaErrorNotReady hipErrorNotReady
++#define cudaErrorInvalidValue hipErrorInvalidValue
+ #define cudaErrorMemoryAllocation hipErrorOutOfMemory
+ #define cudaErrorStreamCaptureUnsupported hipErrorStreamCaptureUnsupported
+ #define cudaErrorPeerAccessAlreadyEnabled hipErrorPeerAccessAlreadyEnabled
+@@ -97,6 +98,9 @@ inline hipError_t strata_device_get_attribute(int* v, hipDeviceAttribute_t a, in
+ #define cudaDeviceSynchronize hipDeviceSynchronize
+ #define cudaDeviceCanAccessPeer hipDeviceCanAccessPeer
+ #define cudaDeviceEnablePeerAccess hipDeviceEnablePeerAccess
++#define cudaDeviceGetP2PAttribute hipDeviceGetP2PAttribute
++#define cudaDevP2PAttrNativeAtomicSupported hipDevP2PAttrNativeAtomicSupported
++#define cudaDeviceGetPCIBusId hipDeviceGetPCIBusId
+ #define cudaDeviceDisablePeerAccess hipDeviceDisablePeerAccess
+ #define cudaDeviceGetStreamPriorityRange hipDeviceGetStreamPriorityRange
+ #define cudaDriverGetVersion hipDriverGetVersion

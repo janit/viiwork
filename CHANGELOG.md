@@ -1,5 +1,44 @@
 # Changelog
 
+## v2.14.1
+
+- **The Strata pin is v0.2.28** (was v0.2.23; `STRATA_COMMIT` `e654c31`).
+  Nodes on the kv_share fork are not affected.
+  - **Qwen4-35B-A3B comes from the release.** Strata carries it since 0.2.26
+    as a separate engine compiled for the model's shape (`q4_lite`), so the
+    Niko1221/Strata#7774 tree of v2.14.0, `/opt/strata-qwen4`, and its pins
+    (`STRATA_QWEN4_REPO`, `STRATA_QWEN4_COMMIT`) are gone. **A Qwen4 model's
+    JSON and `strata.dir` must move:** on gfx906 the `"exe"` is
+    `/opt/strata/build-906-q4/strata` (the image builds the release checkout
+    a second time with `-DSTRATA_GEOMETRY=q4_lite`); on CUDA it is the
+    signed `strata-q4-lite` 0.1.74 package,
+    `/opt/strata/components/shapes/q4_lite/engine/0.1.74-linux-x86_64-cuda-cuda13/strata`,
+    with that directory in `"lib_dirs"`. Both use `strata.dir:
+    /opt/strata/terminal`, the release's server. A model copy prepared with
+    the PR's tools loads unchanged.
+  - **CUDA:** upstream had published no `0.2.28-cuda13` image, so
+    `STRATA_CUDA_IMAGE` is the local `strata-cuda-base:0.2.28` that
+    `scripts/build-strata-cuda-base.sh` makes. The Qwen engine is 0.1.73:
+    **a model on this image changes its JSON's `exe` and `lib_dirs` from
+    `…/engine/0.1.69-linux-x86_64-cuda-cuda13` to
+    `…/engine/0.1.73-linux-x86_64-cuda-cuda13`**. The script now puts the
+    feed's shape engines (hy4, inkling2, ling32, q4_lite) in the image as
+    upstream's own image has them, checks the q4_lite package against
+    `STRATA_CUDA_Q4_LITE_SHA256` beside `STRATA_CUDA_ENGINE_SHA256`, and asks
+    the feed for `cuda13` alone: listing every flavor stopped it, since
+    0.2.28's feed has no `rocm-igpu` package.
+  - **gfx906:** the patch, `docker/strata/gfx906-v0.2.28.patch`, adds
+    `cudaErrorInvalidValue` (for `gdn_chunk.cu`) to the three aliases it
+    carried, and includes the runtime in `kernels/kv_fp8.hpp`, whose
+    `__forceinline__` clang HIP does not define first as nvcc does; without
+    them neither engine compiles.
+  - **Served** on 2026-12-05: Qwen4-35B-A3B on two RTX 5090 (four slots of
+    262,144 each; four requests decode 356 tok/s together, twice the PR
+    build; a 169,782-token needle read at 9,000 tok/s) and on three pairs of
+    Radeon VIIs (one slot each, 46–56 tok/s). Several Strata backends on one
+    host need `--mmap-experts` (see docs/models.md); gfx906 backends need one
+    slot each, since the multi-slot path faulted a card.
+
 ## v2.14.0
 
 - **Qwen4-35B-A3B** runs on two engines, at 262,144 tokens per slot and more.
