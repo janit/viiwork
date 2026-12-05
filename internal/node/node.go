@@ -23,6 +23,7 @@ import (
 	"github.com/janit/viiwork/v2/energy"
 	"github.com/janit/viiwork/v2/internal/activity"
 	"github.com/janit/viiwork/v2/internal/alias"
+	_ "github.com/janit/viiwork/v2/internal/api/anthropic" // the Messages API dialect (contract C8)
 	"github.com/janit/viiwork/v2/internal/catalog"
 	"github.com/janit/viiwork/v2/internal/clientuse"
 	"github.com/janit/viiwork/v2/internal/config"

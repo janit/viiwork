@@ -162,6 +162,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialect api.Dialect) {
 	start := time.Now()
 
+	// A dialect with its own reply shape wraps the client's writer before
+	// anything is written, outermost, so every reply below reaches the
+	// client translated while the capture still reads OpenAI. The native
+	// dialect does not implement it and costs nothing here.
+	if rw, ok := dialect.(api.ResponseWrapper); ok {
+		tw := rw.WrapResponse(w)
+		defer tw.Finish()
+		w = tw
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodySize)
 	body, err := readBodyPresized(r.Body, r.ContentLength)
 	if err != nil {
@@ -174,12 +184,17 @@ func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialec
 		return
 	}
 
-	req, _, err := dialect.Decode(r, body)
+	req, native, err := dialect.Decode(r, body)
 	if err != nil {
 		httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "failed to read request")
 		return
 	}
 	body = req.Body
+	if !native {
+		// A translated body is a chat completion, and goes to backends and
+		// members as one: past this point the request is OpenAI.
+		r.URL.Path = meshapi.PathChatCompletions
+	}
 	if req.Model == "" {
 		httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "model is required")
 		return

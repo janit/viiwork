@@ -6,11 +6,11 @@
 // speaks it, the mesh forwards it between nodes, and the dashboards consume it.
 // Nothing here changes a byte of that.
 //
-// This package is deliberately a seam and not a framework. There is no second
-// dialect, none is planned, and the seam is worth having precisely because that
-// may stay true: the cost of adding one later is not writing the handler, it is
-// finding every place the first one was assumed. That place is now one registry
-// lookup.
+// This package is deliberately a seam and not a framework: the cost of adding a
+// dialect is not writing the handler, it is finding every place the first one
+// was assumed, and that place is one registry lookup. The second dialect is
+// Anthropic's Messages API (internal/api/anthropic, v2.15.0), for Claude Code
+// and the clients built on it.
 //
 // A dialect lives AT THE EDGE and only there:
 //
@@ -25,7 +25,6 @@
 package api
 
 import (
-	"bytes"
 	"fmt"
 	"net/http"
 	"sync"
@@ -56,22 +55,35 @@ type Dialect interface {
 	// collision with another dialect, so two cannot silently share one.
 	Paths() []string
 	// Decode extracts what the node needs in order to route. native reports
-	// that the body is already OpenAI-shaped and may be forwarded unchanged —
-	// the pass-through case, and the only one on the hot path today.
+	// that the body is already OpenAI-shaped and may be forwarded unchanged,
+	// the pass-through case. A dialect that is not native returns an OpenAI
+	// chat completions body, and the node sends it on as
+	// meshapi.PathChatCompletions.
 	Decode(r *http.Request, body []byte) (req Request, native bool, err error)
 }
 
-// ResponseTranslator is implemented by a dialect whose clients expect a shape
-// other than the engine's. A dialect that does not implement it gets byte
-// pass-through, which is what the native path must always remain.
+// ResponseWrapper is implemented by a dialect whose clients expect a reply
+// shape other than OpenAI's. The handler wraps the client's writer with it
+// before anything is written, so every reply the request produces (an error
+// from routing, a backend's JSON, a peer's stream) passes through it, while
+// everything inside the node (capture, usage, performance samples) still sees
+// the OpenAI bytes the engines and members send. A dialect that does not
+// implement it gets byte pass-through, which is what the native path must
+// always remain: the OpenAI dialect never wraps, so it pays nothing.
 //
-// TranslateStream is called per SSE frame and is therefore ON THE PER-TOKEN
-// PATH. An implementation that allocates per frame shows up in
-// `go test -bench=. -benchmem ./internal/proxy` before it shows up in a
-// complaint, which is why that benchmark is a release gate.
-type ResponseTranslator interface {
-	TranslateStream(frame []byte, dst *bytes.Buffer) error
-	TranslateWhole(body []byte) ([]byte, error)
+// The wrapper's Write is ON THE PER-TOKEN PATH for the dialect's own clients.
+type ResponseWrapper interface {
+	WrapResponse(w http.ResponseWriter) ResponseWriter
+}
+
+// ResponseWriter is a dialect's translating writer.
+type ResponseWriter interface {
+	http.ResponseWriter
+	http.Flusher
+	// Finish is called once, after the handler returns. It writes whatever
+	// the dialect held back (a whole JSON reply, an error body) and closes a
+	// stream that ended without the engine's last event.
+	Finish()
 }
 
 var (

@@ -516,6 +516,42 @@ or its inputs in `/api.json`, before offering an upload.
 a client is named by its source address only. That holds once every node
 clients call runs v2.10 or later; a v2.9.x node passes the header on.
 
+### `POST /v1/messages` — Anthropic's Messages API
+
+From v2.15.0 a node also takes Anthropic's Messages API, so Claude Code (with
+`ANTHROPIC_BASE_URL` pointing at a node, or through qlaude) and the Anthropic
+SDKs work against the fleet unchanged. Any model or alias the mesh serves can
+be named.
+
+The node the client reached translates the request into a chat completion and
+the reply back; nothing else in the mesh changes. Routing, aliases, `?host=`,
+`?prefer=`, session affinity, the queue and forwarding behave exactly as for
+`/v1/chat/completions`, members receive OpenAI, and prompt history records the
+translated conversation.
+
+- **Streaming** gives Anthropic's events (`message_start`, `content_block_*`,
+  `message_delta`, `message_stop`). Text and thinking stream as the model
+  writes them; a tool call is sent as one whole `tool_use` block once the
+  model has finished it.
+- **Tools** map to OpenAI functions, `tool_choice` to its OpenAI form, and
+  `disable_parallel_tool_use` to `parallel_tool_calls: false`. Server tools
+  (web search and the like, which have no `input_schema`) are dropped: nothing
+  in the fleet runs them.
+- **Thinking:** `thinking: {"type": "enabled"}` (or `adaptive`) turns the
+  model's reasoning on and returns it as thinking blocks; without it the node
+  hides reasoning, as it does for an OpenAI client that did not ask. Thinking
+  blocks a client sends back are dropped, and so is `cache_control`.
+- **Usage:** `input_tokens` excludes the part of the prompt the engine read
+  from its cache, which is reported as `cache_read_input_tokens`, as Anthropic
+  counts them.
+- **Errors** have Anthropic's shape, `{"type": "error", "error": {"type",
+  "message"}}`, typed by status. A stream that ends before the model finished
+  ends with an `error` event rather than a silent stop.
+- `/v1/messages/count_tokens` is not served; Claude Code works without it.
+
+viiwork authenticates nothing, so the key a client sends is ignored by the
+node; a gateway in front decides what it accepts.
+
 ## 5. Prompt and output history
 
 The part of the API with real sharp edges. Read this before designing a request

@@ -1,5 +1,28 @@
 # Changelog
 
+## v2.15.0
+
+- **Claude Code works against the fleet: a node serves Anthropic's Messages
+  API on `/v1/messages`.** Point `ANTHROPIC_BASE_URL` (or qlaude) at any node
+  and name any model or alias the mesh serves. It is the second client API
+  dialect (contract C8), `internal/api/anthropic`: the node the client
+  reached translates the request into a chat completion and the reply back,
+  so routing, aliases, `?host=`/`?prefer=`, sessions, the queue and
+  forwarding are unchanged, members receive OpenAI, and a node of any
+  earlier version executes a forwarded request as before. Only the entry
+  node needs v2.15.0. Streaming gives Anthropic's events, tools and
+  `tool_choice` map to OpenAI functions, `thinking` turns reasoning on and
+  returns it as thinking blocks, usage reports cache reads as
+  `cache_read_input_tokens`, errors have Anthropic's shape, and a stream cut
+  short ends with an `error` event. Server tools, `cache_control` and
+  returned thinking blocks are dropped; `/v1/messages/count_tokens` is not
+  served. Tested with Claude Code 2.1.337 through qlaude (self-test and an
+  edit-and-run task) on Qwen4-35B-A3B. `docs/api-integration.md`.
+- **`internal/api`:** `ResponseTranslator`, which nothing called, is replaced
+  by `ResponseWrapper`, a writer the handler puts in front of the client
+  before anything is written. The OpenAI dialect does not implement it, and
+  the request-path benchmarks are unchanged.
+
 ## v2.14.1
 
 - **The Strata pin is v0.2.28** (was v0.2.23; `STRATA_COMMIT` `e654c31`).
