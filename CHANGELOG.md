@@ -1,6 +1,6 @@
 # Changelog
 
-## v2.16.0-beta1
+## v2.16.0
 
 - **Decision models: `POST /v1/systemone`** (v2.16, `docs/systemone.md`).
   A decision model answers typed questions about a JSON state with one JSON
