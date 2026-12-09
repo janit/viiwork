@@ -94,19 +94,24 @@ type fleetAcc struct {
 // number a consumer sees would stop matching the capacity the router will
 // actually use.
 //
-// Modality: a model some host lists as text (this node's own models always
-// are) is a text model, and only its text hosts count toward the totals and
-// the context floor — a voice host of the same name lends nothing to text
-// inference, so its slots would be capacity the router will never use. A
-// host of another modality is still listed, carrying its Modality. A model
-// that no host lists as text carries the modality instead, and its totals
-// are its own hosts' sessions. Listing, like the host list, is age-blind.
+// Modality: a model some host lists as text is a text model, and only its
+// text hosts count toward the totals and the context floor — a voice host of
+// the same name lends nothing to text inference, so its slots would be
+// capacity the router will never use. Since v2.16 this node's own models are
+// no longer automatically in that set: a decision model it runs publishes
+// modality decision like any external member does, and lends its slots to
+// neither side. A host of another modality is still listed, carrying its
+// Modality. A model that no host lists as text carries the modality instead,
+// and its totals are its own hosts' sessions. Listing, like the host list,
+// is age-blind.
 func aggregateFleet(self string, local []meshapi.ModelCapacity, reports []capacity.Report, now time.Time, staleAfter time.Duration) meshapi.FleetCapacityResponse {
 	byModel := map[string]*fleetAcc{}
 
 	textNames := map[string]bool{}
 	for _, m := range local {
-		textNames[m.Name] = true
+		if meshapi.IsTextModality(m.Modality) {
+			textNames[m.Name] = true
+		}
 	}
 	for _, rep := range reports {
 		if rep.Node == self {

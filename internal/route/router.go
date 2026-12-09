@@ -40,6 +40,14 @@ type Config struct {
 	// import cost per 1000 tokens (0 = not measured); ok is false when the
 	// model shares nothing here. nil = never.
 	LocalKVShare func(model string) (group string, importMsPer1k int, ok bool)
+	// LocalModality is what kind of model this node's own backends of a
+	// model are (v2.16): a meshapi.Modality* value, "" for text. The pick
+	// keeps chat requests away from a local decision backend and decision
+	// requests away from a local text one, the peer-side rule of
+	// peerFreeLocked seen from this side. nil = this node's models are all
+	// text, which is true of every node before v2.16 and every engine
+	// without engine.ModalityReporter.
+	LocalModality func(model string) string
 	// Rand returns a float in [0,1); nil = math/rand/v2. Tests inject it.
 	Rand func() float64
 }
@@ -85,6 +93,12 @@ type Request struct {
 	// say; and when every host says no, nowhere (ErrNoImageInput). A forward
 	// ignores it: the origin chose this node.
 	Images bool
+	// Decision (v2.16) says the request wants a decision model's answers:
+	// it arrived on PathSystemOne. It then goes only to hosts that publish
+	// the decision modality for the model, and a model listed only as text
+	// is refused (ErrNotDecision) exactly as a voice model is refused a
+	// chat request. Absent means the request wants text.
+	Decision bool
 	// imgWant is the class of host this pick may use, set by the pick itself
 	// from Images and the evidence at hand. imgAny is no filter.
 	imgWant imageClass
@@ -204,17 +218,30 @@ func (r *Router) pickWithReportsLocked(req Request, reports []capacity.Report) (
 	// Existence: a model nobody configures or reports is a 404, kept distinct
 	// from "that model, not on that host" (v1.8's rule).
 	//
-	// A host that lists the model with another modality (voice, image) does
-	// not make it exist for text inference: when only such hosts list it,
-	// the answer is ErrNotText, a refusal rather than a wait, and a pin to
-	// such a host gets the same answer rather than a forward.
+	// A host that lists the model with the wrong modality for the request
+	// does not make it exist: a voice model does not make a chat request's
+	// model exist, and a text model does not make a decision request's model
+	// exist. When only such hosts list it, the answer is ErrNotText or
+	// ErrNotDecision — a refusal rather than a wait — and a pin to such a
+	// host gets the same answer rather than a forward. The same rule seen
+	// from this side: local backends of the wrong modality (a decision
+	// model's, for a chat request) do not make it exist locally either.
+	localExists := localOK
+	localMod := ""
+	if localOK {
+		localMod = r.localModality(req.Model)
+		if !matches(localMod, req.Decision) {
+			localOK, admitting = false, false
+		}
+	}
+	localWrong := localExists && !matches(localMod, req.Decision)
 	existsRemote, pinListed, otherModality, pinOther := false, false, false, false
 	for _, rep := range reports {
 		if rep.Node == r.c.Self {
 			continue
 		}
 		if mc, has := rep.Model(req.Model); has {
-			if !textModel(mc) {
+			if !modalityMatch(mc, req.Decision) {
 				otherModality = true
 				pinOther = pinOther || rep.Node == req.Host
 				continue
@@ -226,11 +253,11 @@ func (r *Router) pickWithReportsLocked(req Request, reports []capacity.Report) (
 		}
 	}
 	if !localOK && !existsRemote {
-		if otherModality {
+		if otherModality || localWrong {
 			// Pinned to a host that does not list it at all, the useful
 			// answer is still where the model is.
 			q := req
-			if !pinOther {
+			if !pinOther && !(req.Host == r.c.Self && localWrong) {
 				q.Host = ""
 			}
 			return nil, r.modalityError(q, reports)
@@ -241,6 +268,9 @@ func (r *Router) pickWithReportsLocked(req Request, reports []capacity.Report) (
 	if req.Host != "" {
 		if req.Host == r.c.Self {
 			if !localOK {
+				if localWrong {
+					return nil, r.modalityError(req, reports)
+				}
 				return nil, ErrHostNotServing
 			}
 		} else if !pinListed {
@@ -463,7 +493,7 @@ func (r *Router) peerFreeLocked(req Request, rep capacity.Report, now time.Time)
 		return mc, 0, false
 	}
 	mc, has := rep.Model(req.Model)
-	if !has || mc.HealthyBackends <= 0 || !textModel(mc) {
+	if !has || mc.HealthyBackends <= 0 || !modalityMatch(mc, req.Decision) {
 		return mc, 0, false
 	}
 	if (req.Host != "" && rep.Node != req.Host) || req.Exclude["peer:"+rep.Node] {

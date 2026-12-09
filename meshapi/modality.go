@@ -5,9 +5,11 @@ package meshapi
 //
 // Absent means text. That reading is accurate rather than hopeful: every node
 // before this version serves only text models, and a viiwork node's own
-// models are always text, so it never writes the field. A program that joins
+// models are text unless the engine they run says otherwise, so the field
+// stays unwritten for every engine that predates v2.16. A program that joins
 // the mesh to serve something else (viiwork-voice: full-duplex audio
-// sessions, later image generation) publishes the modality on each model.
+// sessions, later image generation) publishes the modality on each model, and
+// since v2.16 so does a viiwork node running a decision model.
 //
 // A reader must treat an unknown non-empty value as not text: such a model is
 // never a route for text inference (chat, completions, embeddings or any
@@ -17,6 +19,10 @@ const (
 	ModalityText  = "text"
 	ModalityVoice = "voice"
 	ModalityImage = "image"
+	// ModalityDecision (v2.16) is a model that answers typed questions
+	// about a state through PathSystemOne: a SystemOne decision model. It
+	// is not text inference, and text inference is not a route to it.
+	ModalityDecision = "decision"
 )
 
 // IsTextModality reports whether a published modality is text inference:

@@ -100,6 +100,32 @@ type modalityView interface {
 	OtherModalityOnly(model string) bool
 }
 
+// DecisionListed reports whether model is listed, at any age, by a host that
+// publishes the decision modality for it (v2.16), and is not configured here
+// under another modality. See Resolver.ResolveDecision.
+func (v *servedView) DecisionListed(model string) bool {
+	for _, mc := range v.local.Capacity() {
+		if mc.Name == model {
+			return mc.Modality == meshapi.ModalityDecision
+		}
+	}
+	for _, rep := range v.reports.Reports() {
+		if rep.Node == v.self {
+			continue
+		}
+		if mc, ok := rep.Model(model); ok && mc.Modality == meshapi.ModalityDecision {
+			return true
+		}
+	}
+	return false
+}
+
+// decisionView is the optional half of a ServedView that knows the decision
+// modality; the resolver's own view implements it.
+type decisionView interface {
+	DecisionListed(model string) bool
+}
+
 func (v *servedView) Served(model string) bool {
 	for _, mc := range v.local.Capacity() {
 		if mc.Name == model && mc.HealthyBackends > 0 {
@@ -185,6 +211,60 @@ func (r *Resolver) Resolve(requested string) (model, alias string, err error) {
 		Message:    fmt.Sprintf("alias %s: no node serves %s or its fallbacks", requested, e.Target),
 		RetryAfter: 5,
 	}
+}
+
+// ResolveDecision is proxy.Resolver for a request that wants decision
+// answers (v2.16): it arrived on /v1/systemone. An alias may then target a
+// decision model — the text resolver's OtherModalityOnly rule refuses that
+// target out of hand, because no amount of waiting makes a voice or decision
+// model take a chat request, and here the target is exactly what the request
+// wants. Fallbacks are held to the same rule in reverse: a question never
+// falls back to a text model, so only decision-listed fallbacks are offered.
+// A view that cannot speak modality falls back to the ordinary pick.
+func (r *Resolver) ResolveDecision(requested string) (model, alias string, err error) {
+	e, ok := r.store.peek(requested)
+	if !ok || e.Deleted {
+		return requested, "", nil
+	}
+	if r.checkShadowed(requested) {
+		return requested, "", nil
+	}
+	dv, is := r.served.(decisionView)
+	if !is {
+		if m, ok := r.pick(e); ok {
+			return m, requested, nil
+		}
+		return "", "", unresolvedAlias(requested, e.Target)
+	}
+	if m, ok := r.pickDecision(dv, e); ok {
+		return m, requested, nil
+	}
+	return "", "", unresolvedAlias(requested, e.Target)
+}
+
+func unresolvedAlias(requested, target string) *api.ResolveError {
+	return &api.ResolveError{
+		Status:  503,
+		Type:    meshapi.ErrTypeUnavailable,
+		Message: fmt.Sprintf("alias %s: no node serves %s or its fallbacks", requested, target),
+	}
+}
+
+// pickDecision is the target when it is a decision model's — served (the
+// router then serves or refuses it on its published modality, which is the
+// honest answer for a text target) or listed with the decision modality —
+// else the first fallback that is listed with it. A served-but-full target
+// queues rather than falling back, as for text.
+func (r *Resolver) pickDecision(dv decisionView, e meshapi.AliasEntry) (string, bool) {
+	if r.served.Served(e.Target) || dv.DecisionListed(e.Target) {
+		return e.Target, true
+	}
+	for _, f := range e.Fallbacks {
+		if dv.DecisionListed(f) && r.served.Served(f) {
+			return f, true
+		}
+	}
+	return "", false
 }
 
 // pick is the target when served, else the first served fallback. A target

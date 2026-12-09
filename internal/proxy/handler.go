@@ -70,6 +70,10 @@ type Deps struct {
 	PipelineExec *pipeline.Executor
 	Resolve      Resolver    // nil = identity
 	ExtraModels  ModelLister // nil = none
+	// ResolveDecision resolves a name for a request that wants decision
+	// answers (v2.16): an alias may target a decision model, which the text
+	// resolver refuses. nil = fall back to Resolve.
+	ResolveDecision Resolver
 	// Perf receives service-TTFT samples of requests this node executed and
 	// supplies this node's scores (performance routing). nil = no measurement.
 	Perf PerfRecorder
@@ -140,6 +144,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.handleFleetCapacity(w, r)
+		return
+	case meshapi.PathSystemOne:
+		// The decision-model surface (v2.16). Not a C8 dialect: there is no
+		// OpenAI translation of a question, so it is forwarded verbatim and
+		// gated by modality rather than dialect. See systemone.go.
+		if r.Method != http.MethodPost {
+			httpjson.Error(w, http.StatusMethodNotAllowed, errTypeInvalidRequest, "method not allowed")
+			return
+		}
+		h.handleSystemOne(w, r)
 		return
 	}
 	// Inference paths come from the dialect registry rather than from three
@@ -256,39 +270,10 @@ func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialec
 		}
 	}
 
-	// The pin is compared against member names by the router and never
-	// dialled. A forward ignores it: it already reached the pinned node.
-	// Guarded on RawQuery so the common request parses nothing.
-	//
-	// The preference list arrives as a parameter or, for a client that can
-	// only set headers, as a header; the parameter wins. The header is
-	// removed either way, so neither a member nor an engine receives it.
-	var host string
-	preferRaw := r.Header.Get(meshapi.HeaderPrefer)
-	r.Header.Del(meshapi.HeaderPrefer)
-	if !forwarded && r.URL.RawQuery != "" {
-		q := r.URL.Query()
-		pin, ok := sanitizeHost(q.Get(meshapi.QueryHost))
-		if !ok {
-			httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "invalid host parameter")
-			return
-		}
-		host = pin
-		if v := q.Get(meshapi.QueryPrefer); v != "" {
-			preferRaw = v
-		}
-	}
-	var prefer []string
-	if !forwarded && preferRaw != "" {
-		list, ok := parsePrefer(preferRaw)
-		if !ok {
-			httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "invalid prefer parameter")
-			return
-		}
-		// The pin is the stricter wish; with one, the list has nothing to say.
-		if host == "" {
-			prefer = list
-		}
+	host, prefer, bad := h.hostAndPrefer(r, forwarded)
+	if bad != "" {
+		httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, bad)
+		return
 	}
 
 	w, capture := newCaptureWriter(w)
@@ -297,8 +282,9 @@ func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialec
 		model: model, alias: alias, host: host, prefer: prefer, taskID: taskID, body: body,
 		forwarded: forwarded, thinkDisabled: thinkDisabled, client: client,
 		// A forward is not looked at: its origin chose this node for it.
-		images: !forwarded && hasImageParts(body),
-		record: !forwarded && h.d.Activity != nil, start: start, capture: capture,
+		images:  !forwarded && hasImageParts(body),
+		session: sessionKey(r),
+		record:  !forwarded && h.d.Activity != nil, start: start, capture: capture,
 	}
 	if d.record {
 		// The prompt history names both the model and the alias it was asked
@@ -317,6 +303,40 @@ func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialec
 	h.dispatch(w, r, d)
 }
 
+// hostAndPrefer parses the routing wishes from a request: the ?host= pin and
+// the ?prefer= list (or its header; the parameter wins). The pin is compared
+// against member names by the router and never dialled, and a forward ignores
+// both: it already reached its node. The prefer header is removed either way,
+// so neither a member nor an engine receives it. bad names the parameter that
+// was malformed, "" when both are sound; the caller answers 400 with it.
+func (h *Handler) hostAndPrefer(r *http.Request, forwarded bool) (host string, prefer []string, bad string) {
+	// Guarded on RawQuery so the common request parses nothing.
+	preferRaw := r.Header.Get(meshapi.HeaderPrefer)
+	r.Header.Del(meshapi.HeaderPrefer)
+	if !forwarded && r.URL.RawQuery != "" {
+		q := r.URL.Query()
+		pin, ok := sanitizeHost(q.Get(meshapi.QueryHost))
+		if !ok {
+			return "", nil, "invalid host parameter"
+		}
+		host = pin
+		if v := q.Get(meshapi.QueryPrefer); v != "" {
+			preferRaw = v
+		}
+	}
+	if !forwarded && preferRaw != "" {
+		list, ok := parsePrefer(preferRaw)
+		if !ok {
+			return "", nil, "invalid prefer parameter"
+		}
+		// The pin is the stricter wish; with one, the list has nothing to say.
+		if host == "" {
+			prefer = list
+		}
+	}
+	return host, prefer, ""
+}
+
 // dispatch is one inference request past parsing and resolution: what the
 // dispatch loop needs to run it and to report on it.
 type dispatch struct {
@@ -325,7 +345,9 @@ type dispatch struct {
 	prefer                     []string // ?prefer= list, nil with a pin or on a forward
 	client                     string   // the client's name, "" = no label (see clientOf)
 	forwarded, thinkDisabled   bool
-	images                     bool  // the request carries an image (see hasImageParts)
+	images                     bool // the request carries an image (see hasImageParts)
+	decision                   bool // wants a decision model's answers (see systemone.go)
+	session                    uint64
 	outTokens, genMS           int64 // the reply's completion tokens and generation time, 0 = not known
 	record                     bool  // emit activity events (the origin only)
 	rid                        int64
@@ -378,8 +400,8 @@ func sessionKey(r *http.Request) uint64 {
 //     among them makes it a 502.
 func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, d *dispatch) {
 	estK := float64(len(d.body)) / 4000 // ~4 bytes per token; the entry cannot see caches
-	session := sessionKey(r)
-	lease, queued, err := h.d.Router.Acquire(r.Context(), route.Request{Model: d.model, Host: d.host, Prefer: d.prefer, Forwarded: d.forwarded, EstK: estK, SessionKey: session, Images: d.images})
+	session := d.session
+	lease, queued, err := h.d.Router.Acquire(r.Context(), route.Request{Model: d.model, Host: d.host, Prefer: d.prefer, Forwarded: d.forwarded, EstK: estK, SessionKey: session, Images: d.images, Decision: d.decision})
 	if err != nil {
 		if d.forwarded && errors.Is(err, route.ErrModelNotFound) {
 			// The origin chose this node from a report that still listed
@@ -485,7 +507,7 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, d *dispatch) 
 		tried[t.Key()] = true
 		if retries < h.d.ForwardRetry {
 			retries++
-			if next, err := h.d.Router.Pick(route.Request{Model: d.model, Host: d.host, Prefer: d.prefer, Exclude: tried, EstK: estK, SessionKey: session, Images: d.images}); err == nil {
+			if next, err := h.d.Router.Pick(route.Request{Model: d.model, Host: d.host, Prefer: d.prefer, Exclude: tried, EstK: estK, SessionKey: session, Images: d.images, Decision: d.decision}); err == nil {
 				lease = next
 				continue
 			}
@@ -498,7 +520,7 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, d *dispatch) 
 			budget = -1
 		}
 		var waited time.Duration
-		lease, waited, err = h.d.Router.Acquire(r.Context(), route.Request{Model: d.model, Host: d.host, Prefer: d.prefer, QueueBudget: budget, EstK: estK, SessionKey: session, Images: d.images})
+		lease, waited, err = h.d.Router.Acquire(r.Context(), route.Request{Model: d.model, Host: d.host, Prefer: d.prefer, QueueBudget: budget, EstK: estK, SessionKey: session, Images: d.images, Decision: d.decision})
 		queued += waited
 		if err != nil {
 			h.endUnserved(d, label)
@@ -610,13 +632,16 @@ func (h *Handler) attempt(w http.ResponseWriter, r *http.Request, lease *route.L
 	if t.Local {
 		body, strip := h.localBodyFor(d)
 		use = h.d.ClientUse.Begin(d.client, d.model)
-		if h.d.Sessions != nil {
+		if h.d.Sessions != nil && !d.decision {
 			// Inside the lease and on the client's clock: a spilled turn
 			// waits for its replica's import, which its prefill then saves.
 			// A request without a session still goes in when its slot
 			// held a session's conversation, which must be saved first.
+			// A question (decision=true) never touches kv_share: it is one
+			// batch with no conversation to be warm for, whatever headers
+			// its client carries.
 			if raw := sessionHeader(r); raw != "" || displacesSession(lease) {
-				h.d.Sessions.BeforeLocal(r.Context(), d.model, raw, sessionKey(r), sessionBackend(lease))
+				h.d.Sessions.BeforeLocal(r.Context(), d.model, raw, d.session, sessionBackend(lease))
 			}
 		}
 		// After the import: a spilled turn has few uncached tokens, and
@@ -740,6 +765,10 @@ func modalityMessage(me *route.ModalityError, alias, path string) string {
 		b.WriteString(" — open a session there")
 	case meshapi.ModalityImage:
 		b.WriteString(" — send image requests there")
+	default:
+		// decision and text refusals (v2.16) say which door the model
+		// actually answers at.
+		b.WriteString(decisionHint(me))
 	}
 	return b.String()
 }

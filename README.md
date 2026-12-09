@@ -24,7 +24,7 @@ GPU resources are available from any endpoint.
 | | |
 |---|---|
 | One API per machine | Every model on the box on port 8086 → [configuration](docs/configuration.md) |
-| Four engines | llama.cpp, vLLM, FreeToken, Strata side by side → [models](docs/models.md) |
+| Five engines | llama.cpp, vLLM, FreeToken, Strata, SystemOne side by side → [models](docs/models.md) |
 | Self-assembling mesh | No peer lists; routes to whoever has a free slot → [mesh](docs/mesh.md) |
 | Aliases | Stable names like `stable-coder`, switched once for the fleet → [aliases](docs/mesh.md#aliases) |
 | Dashboards | Models, jobs, backends, prompts, power → [dashboards](docs/dashboards.md) |
@@ -148,8 +148,9 @@ models:
 | `vllm` | `vllm serve` | tensor-parallel across its cards |
 | `freetoken` | `ft serve` | one card per process, MoE experts in host RAM |
 | `strata` | `python -m serve.server` (Strata) | Qwen3.8-Flash-Next and Qwen4-35B-A3B, layers split across a backend's cards |
+| `systemone` | `llama-server` (decision mode) | typed questions on `POST /v1/systemone`, no text generation → [systemone](docs/systemone.md) |
 
-All four can run on one node. Adding an engine is one package plus one line.
+All five can run on one node. Adding an engine is one package plus one line.
 → [docs/adding-an-engine.md](docs/adding-an-engine.md)
 
 ## Models and hardware

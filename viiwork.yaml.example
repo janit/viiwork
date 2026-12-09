@@ -189,6 +189,23 @@ models:
   #       max_gib: 32            # default; replicas received, oldest dropped first
   #       # dir: /var/lib/viiwork/kvshare/flash   # default <state_dir>/kvshare/<model>
 
+  # A decision model (docs/systemone.md): it answers typed questions about a
+  # state on POST /v1/systemone and refuses text generation. The engine drives
+  # llama-server like llamacpp does; the model is published with modality
+  # decision, kept out of /v1/models, and takes questions only from hosts
+  # (this one included) that say decision.
+  # - name: clef-flash
+  #   engine: systemone
+  #   path: /models/Clef-Flash-Q8_0.gguf
+  #   gpus: [0]                # [] runs the CPU backend
+  #   context: 16384
+  #   parallel: 4
+  #   systemone:
+  #     binary: llama-server   # llama.cpp >= b12973 (first /v1/systemone);
+  #                            # the node refuses to stage an older build
+  #     # threads: 0           # 0 = auto (cores / backends)
+  #     # mmproj: /models/mmproj-clef.f16.gguf   # only for questions that carry images
+
   # A model fetched and seeded by the host's viiwork-parrot instead of a local
   # file (docs/models.md). Set path or source, not both.
   # - name: granite-4.2-8b

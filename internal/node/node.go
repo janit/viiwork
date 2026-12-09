@@ -352,9 +352,10 @@ func New(cfg *config.Config, o Options) (*Node, error) {
 	n.router = route.New(route.Config{
 		Self: n.name, Local: parkedLocal{inner: route.SupervisorModels(n.sup), n: n}, Remote: n.capPoller,
 		StaleAfter: cfg.Routing.StaleAfter.Duration, QueueMax: cfg.Routing.QueueMax,
-		QueueTimeout: cfg.Routing.QueueTimeout.Duration,
-		Performance:  cfg.Routing.PerformanceOn(),
-		LocalImages:  n.sup.Images,
+		QueueTimeout:  cfg.Routing.QueueTimeout.Duration,
+		Performance:   cfg.Routing.PerformanceOn(),
+		LocalImages:   n.sup.Images,
+		LocalModality: n.sup.Modality,
 		LocalKVShare: func(model string) (string, int, bool) {
 			g := n.sessions.Group(model)
 			c, _ := n.sessions.ImportCost(model)
@@ -404,7 +405,8 @@ func New(cfg *config.Config, o Options) (*Node, error) {
 		StaleAfter: cfg.Routing.StaleAfter.Duration,
 		Pipelines:  resolverPipelines, PipelineExec: executor,
 		Resolve: n.resolver.Resolve, ExtraModels: n.resolver.ModelEntries,
-		Perf: n.perf, PublishPerf: cfg.Routing.PerformanceOn(), Usage: n.usageReporting,
+		ResolveDecision: n.resolver.ResolveDecision,
+		Perf:            n.perf, PublishPerf: cfg.Routing.PerformanceOn(), Usage: n.usageReporting,
 		SeparateReasoning: n.separatesReasoning,
 		Clients:           n.clients.Load, ClientUse: n.ledger,
 		Sessions: n.sessions,

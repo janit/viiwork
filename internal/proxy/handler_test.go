@@ -141,25 +141,27 @@ type fakeCapacity []meshapi.ModelCapacity
 func (f fakeCapacity) Capacity() []meshapi.ModelCapacity { return f }
 
 type handlerFx struct {
-	t            *testing.T
-	local        fakeLocalModels
-	reports      fakeReports
-	capacity     fakeCapacity
-	members      fakeMembers
-	queueTimeout time.Duration
-	queueMax     int
-	forwardRetry int
-	resolve      Resolver
-	extra        ModelLister
-	pipelines    *PipelineResolver
-	exec         *pipeline.Executor
-	perf         PerfRecorder
-	usage        func(string) engine.UsageReporting
-	separate     func(string) bool
-	performance  bool              // routing.performance: the scored pick
-	rand         func() float64    // the router's draws, for the scored pick
-	clients      *clientuse.Table  // the clients section; nil = none
-	ledger       *clientuse.Ledger // nil = no client energy on this node
+	t               *testing.T
+	local           fakeLocalModels
+	reports         fakeReports
+	capacity        fakeCapacity
+	members         fakeMembers
+	queueTimeout    time.Duration
+	queueMax        int
+	forwardRetry    int
+	resolve         Resolver
+	resolveDecision Resolver            // the decision request's resolver, when it differs
+	localMod        func(string) string // this node's modality per model, "" = text
+	extra           ModelLister
+	pipelines       *PipelineResolver
+	exec            *pipeline.Executor
+	perf            PerfRecorder
+	usage           func(string) engine.UsageReporting
+	separate        func(string) bool
+	performance     bool              // routing.performance: the scored pick
+	rand            func() float64    // the router's draws, for the scored pick
+	clients         *clientuse.Table  // the clients section; nil = none
+	ledger          *clientuse.Ledger // nil = no client energy on this node
 
 	counters *Counters
 	log      *activity.Log
@@ -177,7 +179,7 @@ func (f *handlerFx) build() *handlerFx {
 	f.counters = NewCounters()
 	f.log = activity.NewLog()
 	f.router = route.New(route.Config{Self: "self", Local: &f.local, Remote: &f.reports, StaleAfter: time.Minute, QueueMax: f.queueMax, QueueTimeout: f.queueTimeout,
-		Performance: f.performance, Rand: f.rand})
+		Performance: f.performance, Rand: f.rand, LocalModality: f.localMod})
 	ctx, cancel := context.WithCancel(context.Background())
 	f.t.Cleanup(cancel)
 	go f.router.Run(ctx)
@@ -194,6 +196,7 @@ func (f *handlerFx) build() *handlerFx {
 		Pipelines:         f.pipelines,
 		PipelineExec:      f.exec,
 		Resolve:           f.resolve,
+		ResolveDecision:   f.resolveDecision,
 		ExtraModels:       f.extra,
 		Perf:              f.perf,
 		Usage:             f.usage,

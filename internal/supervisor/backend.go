@@ -66,6 +66,10 @@ type Backend struct {
 	// images is the engine's answer to "does this backend read images", asked
 	// once per launch on the transition to healthy and cleared at launch.
 	images imageAnswer
+	// modality is the engine's answer to "what kind of model is this"
+	// (v2.16, engine.ModalityReporter), asked at the same moment. "" is
+	// text: an engine without the capability, or one that says nothing.
+	modality string
 
 	powerLimitLogged bool
 }
@@ -210,7 +214,16 @@ func (b *Backend) launch() error {
 	}
 	b.mu.Lock()
 	b.spec = spec
+	// The engine's answer to "what kind of model is this", asked at launch
+	// rather than on the health transition like the other launch-time
+	// capabilities: it is a static property with no I/O, and the router must
+	// know it while the backend is still loading, so a question queues for a
+	// loading decision backend instead of being refused as a text model.
+	b.modality = engine.ModalityOf(b.eng, spec)
 	b.mu.Unlock()
+	if m := b.modality; m != "" {
+		b.emit("modality %s", m)
+	}
 	b.resetSlots(spec)
 	env := backendEnv(b.deps.Environ(), b.deps.Vendor, b.gpus, cmd.Env, b.model.Env)
 	proc, err := StartProcess(cmd.Path, cmd.Args, env, b.out)

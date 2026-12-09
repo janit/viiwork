@@ -13,14 +13,23 @@ const (
 	PathChatCompletions = "/v1/chat/completions"
 	PathCompletions     = "/v1/completions"
 	PathEmbeddings      = "/v1/embeddings"
-	PathHealth          = "/health"
-	PathActivity        = "/v1/activity"
-	PathActivityStream  = "/v1/activity/stream"
-	PathMeshStream      = "/v1/mesh/stream"
-	PathPrompts         = "/v1/prompts"
-	PathMeshPrompt      = "/v1/mesh/prompt"
-	PathPower           = "/v1/power"
-	PathMeshPower       = "/v1/mesh/power"
+
+	// PathSystemOne (v2.16) is the decision-model endpoint: a POST asks a
+	// model of modality "decision" typed questions about a state and gets
+	// one JSON document of answers back. It is not a C8 dialect — there is
+	// no translation to or from OpenAI to make (a decision-only engine
+	// refuses text generation entirely) — so the mesh forwards it verbatim
+	// between nodes, and only hosts that publish the decision modality for
+	// the model see it as a candidate. See docs/systemone.md.
+	PathSystemOne      = "/v1/systemone"
+	PathHealth         = "/health"
+	PathActivity       = "/v1/activity"
+	PathActivityStream = "/v1/activity/stream"
+	PathMeshStream     = "/v1/mesh/stream"
+	PathPrompts        = "/v1/prompts"
+	PathMeshPrompt     = "/v1/mesh/prompt"
+	PathPower          = "/v1/power"
+	PathMeshPower      = "/v1/mesh/power"
 
 	// PathUpdate is GET (status); stage, activate and rollback are POSTs
 	// below it, authorised like alias writes.

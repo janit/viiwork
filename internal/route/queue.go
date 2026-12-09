@@ -52,7 +52,7 @@ func (r *Router) Acquire(ctx context.Context, req Request) (*Lease, time.Duratio
 		return nil, 0, ErrQueueFull
 	}
 	w := &waiter{
-		req:      Request{Model: req.Model, Host: req.Host, Prefer: req.Prefer, EstK: req.EstK, SessionKey: req.SessionKey, Images: req.Images},
+		req:      Request{Model: req.Model, Host: req.Host, Prefer: req.Prefer, EstK: req.EstK, SessionKey: req.SessionKey, Images: req.Images, Decision: req.Decision},
 		enqueued: time.Now(),
 		result:   make(chan waitResult, 1),
 	}
@@ -191,7 +191,7 @@ func (r *Router) dispatchLocked() {
 				case err == nil:
 					r.completeLocked(w, waitResult{lease: l})
 					progressed = true
-				case errors.Is(err, ErrModelNotFound), errors.Is(err, ErrHostNotServing), errors.Is(err, ErrNoImageInput), errors.Is(err, ErrNotText):
+				case errors.Is(err, ErrModelNotFound), errors.Is(err, ErrHostNotServing), errors.Is(err, ErrNoImageInput), errors.Is(err, ErrNotText), errors.Is(err, ErrNotDecision):
 					r.completeLocked(w, waitResult{err: err})
 					progressed = true
 				case w.req.Host == "" && w.req.Images:

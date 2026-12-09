@@ -154,6 +154,35 @@ func ImagesOf(ctx context.Context, e Engine, s Spec, addr string) (reads, ok boo
 	return reads, true
 }
 
+// ModalityReporter is implemented by an engine that serves something other
+// than text inference (v2.16). ModelModality returns a meshapi.Modality*
+// value for a backend launched with s: the empty string means text, which is
+// also what an engine without this capability means. The supervisor asks at
+// launch — this is a static property of the model, and the router must know
+// it while the backends are still loading, so a question queues for a
+// loading decision backend instead of being refused as a text one — and
+// publishes what the healthy backends of a model agree on as that model's
+// modality on capacity, status and the fleet view: the mesh keeps chat
+// requests away from a decision model, and a decision request reaches only
+// the hosts that say they answer one. An engine that serves both text and
+// something else with the same backend (llama.cpp can, for a mixed
+// checkpoint) declares nothing here: its backends take text, so text is the
+// honest answer the mesh must keep.
+type ModalityReporter interface {
+	ModelModality(s Spec) string
+}
+
+// ModalityOf reports the modality of a backend of e launched with s: "" when
+// the engine has no capability or says nothing. It must not block: the
+// supervisor calls it on the launch path, before the process starts.
+func ModalityOf(e Engine, s Spec) string {
+	m, is := e.(ModalityReporter)
+	if !is {
+		return ""
+	}
+	return strings.TrimSpace(m.ModelModality(s))
+}
+
 // WarmUpper is implemented by an engine whose server answers its probe as
 // ready before it is safe to send it work. WarmUp is how long a backend must
 // have been ready, without a break, before the node calls it healthy; until

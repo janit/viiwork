@@ -26,6 +26,7 @@ type backendView struct {
 	InFlight  int
 	Respawns  int
 	Images    imageAnswer
+	Modality  string
 	Uptime    time.Duration
 }
 
@@ -43,6 +44,7 @@ func (b *Backend) view(now time.Time, staleAfter time.Duration) backendView {
 		Remain:   b.remain,
 		InFlight: b.InFlight(),
 		Images:   b.images,
+		Modality: b.modality,
 	}
 	if b.ladder != nil {
 		v.State = b.ladder.State()
@@ -123,7 +125,8 @@ func totals(cfg config.Model, views []backendView) (slots, busy, healthy int, ct
 // queue and the proxy the counters, and the node merges them in (P4, P6).
 func modelStatus(cfg config.Model, views []backendView) meshapi.ModelStatus {
 	slots, busy, _, ctx := totals(cfg, views)
-	s := meshapi.ModelStatus{Name: cfg.Name, Engine: cfg.Engine, Slots: slots, Busy: busy, Ctx: ctx, Images: modelImages(views)}
+	s := meshapi.ModelStatus{Name: cfg.Name, Engine: cfg.Engine, Slots: slots, Busy: busy, Ctx: ctx,
+		Images: modelImages(views), Modality: modelModality(views)}
 	s.Backends = make([]meshapi.BackendStatus, 0, len(views))
 	for _, v := range views {
 		s.Backends = append(s.Backends, v.status(cfg))
@@ -136,5 +139,6 @@ func modelCapacity(cfg config.Model, views []backendView) meshapi.ModelCapacity 
 	return meshapi.ModelCapacity{
 		Name: cfg.Name, Engine: cfg.Engine, Slots: slots, Busy: busy, Ctx: ctx,
 		Backends: len(views), HealthyBackends: healthy, Images: modelImages(views),
+		Modality: modelModality(views),
 	}
 }

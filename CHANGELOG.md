@@ -1,5 +1,36 @@
 # Changelog
 
+## v2.16.0-beta1
+
+- **Decision models: `POST /v1/systemone`** (v2.16, `docs/systemone.md`).
+  A decision model answers typed questions about a JSON state with one JSON
+  document — llama.cpp's decision endpoint — and refuses text generation
+  outright. New engine **`systemone`**: it drives `llama-server` like
+  `llamacpp` (slots, pinning, probes), launches with `--slots` and the
+  decision prompt cache off, calls a backend ready only when the loaded
+  checkpoint reports `decisions` in its `output_modalities`, and gates the
+  binary at **llama.cpp b12973** per model at staging.
+  - **A modality, not a dialect.** The model publishes `modality:
+    "decision"` from launch (new engine capability `ModalityReporter`, so
+    the router knows while backends still load — a question during a cold
+    start queues, it is not refused), is kept out of `/v1/models`,
+    `/api.json` and `/v1/model/info`, and gets a "decision only" badge on
+    `/mesh` and no chat link. Chat naming it is 400 `model_modality`
+    pointing at `/v1/systemone`; a question naming a text model is 400 the
+    other way. `meshapi` gains `ModalityDecision` and the path constant;
+    no wire field changes.
+  - **Verbatim forwarding, shared dispatch.** The request travels the mesh
+    exactly as it arrived — there is no OpenAI translation to make — and
+    runs on the chat path's machinery: strict forward admission, origin
+    queue, refusal marks, counters, `?task=` tags, and prompt history
+    showing the state as the prompt and the answer document as the output.
+  - **Aliases may target decision models** (`ResolveDecision`); their
+    fallbacks must be decision-listed, so a question never falls back to a
+    text model. A decision request is offered only hosts that *say*
+    decision — absent is not evidence, as with the image answer — and a
+    full decision host is waited for, never traded for a text host of the
+    same name.
+
 ## v2.15.1
 
 - **kv_share runs on Qwen4-35B-A3B.** The kv_share fork moves to Strata

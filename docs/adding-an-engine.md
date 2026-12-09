@@ -191,6 +191,21 @@ type ImageReader interface {
     ReadsImages(ctx context.Context, s Spec, addr string) (reads, ok bool, err error)
 }
 
+// ModalityReporter is implemented by an engine that serves something other
+// than text inference (v2.14). ModelModality returns a meshapi.Modality*
+// value; "" is text, which is also what an engine without this capability
+// means. The supervisor asks at launch — the router must know the modality
+// while backends are still loading, so a question queues for a loading
+// decision backend instead of being refused as a text one — and publishes
+// what the healthy backends agree on as the model's modality on capacity,
+// status and the fleet view: the mesh keeps chat requests away from a
+// decision model, and decision requests away from text ones. An engine whose
+// backend serves text too declares nothing: text is what the mesh can
+// promise for it.
+type ModalityReporter interface {
+    ModelModality(s Spec) string
+}
+
 // DisplayNamer says what the engine is called by people ("llama.cpp" where
 // Name is "llamacpp"). It is what status.models[].engine_name carries.
 // enginetest.Run requires it: 1 to 40 bytes, no control characters.

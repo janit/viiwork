@@ -131,7 +131,7 @@ func recoverPanic(w *wroteWriter, r *http.Request) {
 // new dialect is served without an edit here.
 func inferencePath(path string) bool {
 	switch path {
-	case meshapi.PathModels, meshapi.PathCapacity, meshapi.PathFleetCapacity:
+	case meshapi.PathModels, meshapi.PathCapacity, meshapi.PathFleetCapacity, meshapi.PathSystemOne:
 		return true
 	}
 	_, ok := api.Lookup(path)
