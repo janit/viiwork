@@ -265,3 +265,95 @@ func (c *HTTPCaller) post(ctx context.Context, path string, body, out any) error
 	}
 	return nil
 }
+
+// forwardHeaders are the client's request headers a passthrough forward
+// carries: the session keys, so the mesh keeps a session's turns on one warm
+// KV cache through the hybrid exactly as it would without it.
+var forwardHeaders = []string{"X-Session-Affinity", "X-Session-Id"}
+
+// Forward sends a client's whole chat completion request to model through
+// the node's API — the passthrough step — with only the model name
+// rewritten, and returns the node's response unread: the caller relays its
+// status, headers and body (SSE included) and closes it.
+//
+// sessionKey, when the client sent no session header, goes as
+// X-Session-Affinity so the mesh keeps the conversation on one host and
+// that host's KV cache is reused turn after turn.
+func (c *HTTPCaller) Forward(ctx context.Context, model string, body []byte, hdr http.Header, strip []string, sessionKey string) (*http.Response, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("passthrough %s: the request is not a JSON object: %w", model, err)
+	}
+	name, _ := json.Marshal(model)
+	doc["model"] = name
+	if len(strip) > 0 && len(doc["messages"]) > 0 {
+		msgs, err := stripUserWords(doc["messages"], strip)
+		if err != nil {
+			return nil, fmt.Errorf("passthrough %s: messages: %w", model, err)
+		}
+		doc["messages"] = msgs
+	}
+	payload, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := false
+	for _, k := range forwardHeaders {
+		if v := hdr.Get(k); v != "" {
+			req.Header.Set(k, v)
+			client = true
+		}
+	}
+	if !client && sessionKey != "" {
+		req.Header.Set("X-Session-Affinity", sessionKey)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("passthrough %s: %w", model, err)
+	}
+	return resp, nil
+}
+
+// stripUserWords removes every occurrence of the words from the text of each
+// user message (a string, or the text parts of an array of parts) and leaves
+// everything else in the messages byte for byte.
+func stripUserWords(raw json.RawMessage, words []string) (json.RawMessage, error) {
+	var msgs []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &msgs); err != nil {
+		return nil, err
+	}
+	clean := func(s string) string {
+		for _, w := range words {
+			s = strings.ReplaceAll(s, w, "")
+		}
+		return strings.TrimSpace(s)
+	}
+	for _, m := range msgs {
+		var role string
+		if json.Unmarshal(m["role"], &role) != nil || role != "user" || len(m["content"]) == 0 {
+			continue
+		}
+		var text string
+		if json.Unmarshal(m["content"], &text) == nil {
+			m["content"], _ = json.Marshal(clean(text))
+			continue
+		}
+		var parts []map[string]json.RawMessage
+		if json.Unmarshal(m["content"], &parts) != nil {
+			continue
+		}
+		for _, p := range parts {
+			var typ, t string
+			if json.Unmarshal(p["type"], &typ) == nil && typ == "text" && json.Unmarshal(p["text"], &t) == nil {
+				p["text"], _ = json.Marshal(clean(t))
+			}
+		}
+		m["content"], _ = json.Marshal(parts)
+	}
+	return json.Marshal(msgs)
+}

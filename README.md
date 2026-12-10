@@ -24,7 +24,7 @@ GPU resources are available from any endpoint.
 | | |
 |---|---|
 | One API per machine | Every model on the box on port 8086 → [configuration](docs/configuration.md) |
-| Five engines | llama.cpp, vLLM, FreeToken, Strata, SystemOne side by side → [models](docs/models.md) |
+| Six engines | llama.cpp, vLLM, FreeToken, Strata, SystemOne, hybrid side by side → [models](docs/models.md) |
 | Self-assembling mesh | No peer lists; routes to whoever has a free slot → [mesh](docs/mesh.md) |
 | Aliases | Stable names like `stable-coder`, switched once for the fleet → [aliases](docs/mesh.md#aliases) |
 | Dashboards | Models, jobs, backends, prompts, power → [dashboards](docs/dashboards.md) |

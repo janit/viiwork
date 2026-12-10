@@ -24,6 +24,11 @@ const DefaultThreshold = 0.5
 // Rules is a parsed and validated rules file.
 type Rules struct {
 	Steps []Step
+	// Sticky, when set, keeps a conversation on the passthrough step its
+	// first routed turn took, so the routed model's host can reuse that
+	// conversation's KV cache: later turns are forwarded there without
+	// running the program, until the entry idles out or Unless renders true.
+	Sticky *Sticky
 }
 
 // Step is one entry of steps[]. A step is either a call step (Model set)
@@ -55,6 +60,16 @@ type Step struct {
 	OnError   string
 	// Answer is the terminal reply template of an answer step.
 	Answer string
+	// Passthrough makes a chat call step terminal and transparent: the
+	// client's whole request (messages, system prompt, tools, stream) goes
+	// to Model with only the model name changed, and the reply is relayed
+	// to the client as the model wrote it. The walker does not call it; it
+	// ends the run naming the step, and the backend forwards.
+	Passthrough bool
+	// StripWords are removed from the text of every user message before a
+	// passthrough forward: routing keywords are for the router, and a model
+	// that sees one may answer about it instead of the question.
+	StripWords []string
 }
 
 // IsCall reports whether the step reaches a model.
@@ -98,8 +113,27 @@ func readRules(path string) ([]byte, error) {
 // loose (duration, optional number) stay strings or pointers so the error
 // can name the key the operator wrote.
 type rawRules struct {
-	Steps []rawStep `yaml:"steps"`
+	Steps  []rawStep  `yaml:"steps"`
+	Sticky *rawSticky `yaml:"sticky"`
 }
+
+type rawSticky struct {
+	TTL    string `yaml:"ttl"`
+	Unless string `yaml:"unless"`
+}
+
+// Sticky is the rules file's sticky: block.
+type Sticky struct {
+	// TTL is how long an idle conversation keeps its step.
+	TTL time.Duration
+	// Unless is a template over .Input (no .Steps: nothing has run) that,
+	// rendered true, runs the program afresh and re-pins the conversation
+	// to whatever it picks — an explicit routing keyword, for instance.
+	Unless string
+}
+
+// DefaultStickyTTL is a sticky block's idle lifetime when it names none.
+const DefaultStickyTTL = time.Hour
 
 type rawStep struct {
 	Name        string
@@ -116,6 +150,8 @@ type rawStep struct {
 	OnTimeout   string `yaml:"on_timeout"`
 	OnError     string `yaml:"on_error"`
 	Answer      string
+	Passthrough bool
+	StripWords  []string `yaml:"strip_words"`
 }
 
 // Parse decodes a rules document strictly and validates it. Self is the
@@ -138,6 +174,7 @@ func Parse(raw []byte, self string) (*Rules, error) {
 			Question: rs.Question, Criteria: rs.Criteria, Prompt: rs.Prompt,
 			JSONOutput: rs.JSONOutput, When: rs.When,
 			OnTimeout: rs.OnTimeout, OnError: rs.OnError, Answer: rs.Answer,
+			Passthrough: rs.Passthrough, StripWords: rs.StripWords,
 		}
 		if rs.Temperature != nil {
 			s.Temperature = *rs.Temperature
@@ -154,6 +191,17 @@ func Parse(raw []byte, self string) (*Rules, error) {
 			s.Timeout = d
 		}
 		r.Steps[i] = s
+	}
+	if doc.Sticky != nil {
+		st := &Sticky{TTL: DefaultStickyTTL, Unless: doc.Sticky.Unless}
+		if doc.Sticky.TTL != "" {
+			d, err := time.ParseDuration(doc.Sticky.TTL)
+			if err != nil {
+				return nil, fmt.Errorf("sticky.ttl %q: %w", doc.Sticky.TTL, err)
+			}
+			st.TTL = d
+		}
+		r.Sticky = st
 	}
 	if err := r.Validate(self); err != nil {
 		return nil, err
@@ -192,7 +240,23 @@ func (r *Rules) Validate(self string) error {
 			if s.Model == self {
 				return fmt.Errorf("%s.model %q is the hybrid model itself: a step may not call the program that runs it", p, s.Model)
 			}
-			if s.SystemOne {
+			if s.Passthrough {
+				// The client's request is the prompt, the model's reply is
+				// the answer, and once a byte is relayed there is nowhere to
+				// jump: everything a chat step shapes is refused here.
+				switch {
+				case s.SystemOne:
+					return fmt.Errorf("%s: a passthrough step forwards a chat request; it cannot be a systemone step", p)
+				case s.Prompt != "":
+					return fmt.Errorf("%s.prompt: a passthrough step sends the client's own messages; it takes no prompt", p)
+				case s.JSONOutput:
+					return fmt.Errorf("%s.json_output: a passthrough step's reply goes to the client unparsed", p)
+				case s.Temperature != 0:
+					return fmt.Errorf("%s.temperature: a passthrough step sends the client's own parameters", p)
+				case s.OnTimeout != "" || s.OnError != "":
+					return fmt.Errorf("%s: on_timeout and on_error do not apply to a passthrough step (it ends the run; for a fallback model, call an alias with fallbacks)", p)
+				}
+			} else if s.SystemOne {
 				if s.Question == "" {
 					return fmt.Errorf("%s: a systemone step needs question and criteria", p)
 				}
@@ -207,6 +271,14 @@ func (r *Rules) Validate(self string) error {
 			}
 			if s.Timeout < 0 {
 				return fmt.Errorf("%s.timeout must be >= 0", p)
+			}
+		}
+		if len(s.StripWords) > 0 && !s.Passthrough {
+			return fmt.Errorf("%s.strip_words: only a passthrough step forwards the client's messages", p)
+		}
+		for j, w := range s.StripWords {
+			if strings.TrimSpace(w) == "" {
+				return fmt.Errorf("%s.strip_words[%d] must not be empty", p, j)
 			}
 		}
 		if s.When != "" {
@@ -232,6 +304,23 @@ func (r *Rules) Validate(self string) error {
 			if j <= i {
 				return fmt.Errorf("%s.%s %q must name a later step (steps[%d] is not)", p, jump.key, jump.to, j)
 			}
+		}
+	}
+	if st := r.Sticky; st != nil {
+		if st.TTL <= 0 {
+			return fmt.Errorf("sticky.ttl must be > 0")
+		}
+		if st.Unless != "" {
+			if _, err := compileWhen(st.Unless); err != nil {
+				return fmt.Errorf("sticky.unless: %w", err)
+			}
+		}
+		passthrough := false
+		for i := range r.Steps {
+			passthrough = passthrough || r.Steps[i].Passthrough
+		}
+		if !passthrough {
+			return fmt.Errorf("sticky: the rules have no passthrough step, and only a passthrough step's choice is kept")
 		}
 	}
 	// At least one terminal path (docs/hybrid.md): an answer step always

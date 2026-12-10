@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +64,8 @@ type Server struct {
 	caller *hybrid.HTTPCaller
 
 	slots chan struct{}
+	// pins is the sticky table, nil when the rules have no sticky block.
+	pins *hybrid.Pins
 
 	mu     sync.Mutex
 	server *http.Server
@@ -95,7 +98,12 @@ func New(cfg Config) (*Server, error) {
 	if err := rules.Validate(cfg.Name); err != nil {
 		return nil, fmt.Errorf("%s: %w", cfg.Rules, err)
 	}
+	var pins *hybrid.Pins
+	if rules.Sticky != nil {
+		pins = hybrid.NewPins(rules.Sticky.TTL)
+	}
 	return &Server{
+		pins:   pins,
 		cfg:    cfg,
 		rules:  rules,
 		caller: hybrid.NewHTTPCaller(cfg.API, nil),
@@ -244,20 +252,66 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 	// The input is the request's last user content.
 	input := lastUserContent(req.Body)
 	stream := wantsStream(req.Body)
+	conv := hybrid.ConversationKey(r.Header, req.Body)
+
+	// A pinned conversation goes straight back to its step: no program run
+	// (no gate's latency), and the same model on the same host, whose KV
+	// cache already holds every earlier turn. The unless template (an
+	// explicit routing keyword) runs the program afresh and re-pins.
+	if s.pins != nil && conv != "" && !s.rules.Sticky.Repin(input) {
+		if name, ok := s.pins.Get(conv, time.Now()); ok {
+			if step := s.rules.StepByName(name); step != nil && step.Passthrough {
+				s.forward(w, r, step, req.Body, conv)
+				return
+			}
+		}
+	}
+	pin := func(res hybrid.Result) {
+		if s.pins != nil && conv != "" && res.Passthrough != nil {
+			s.pins.Set(conv, res.Passthrough.Name, time.Now())
+		}
+	}
 
 	if stream {
 		// The generating leg's chunks pass through as they arrive; the
 		// answer step's text follows as one closing chunk (the plan: gate
-		// and answer steps flush as one chunk), then [DONE].
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
+		// and answer steps flush as one chunk), then [DONE]. The SSE header
+		// is written with the first chunk, not before the run: a run that
+		// fails before any byte answers with a real status (a 429/503 the
+		// node retries), and one that ends on a passthrough step relays the
+		// forwarded model's own response.
 		fl, _ := w.(http.Flusher)
+		started := false
+		begin := func() {
+			if !started {
+				started = true
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+			}
+		}
+		sink := sseSink(w, fl)
 		res, err := hybrid.Run(r.Context(), s.rules, s.caller, s.cfg.Name, input,
-			hybrid.WithStreamStep(lastChatStep(s.rules), sseSink(w, fl)))
+			hybrid.WithStreamStep(lastChatStep(s.rules), func(chunk []byte) { begin(); sink(chunk) }))
 		if err != nil {
+			if !started {
+				s.writeRunError(w, err)
+				return
+			}
 			sseError(w, fl, err)
 			return
 		}
+		if res.Passthrough != nil {
+			if started {
+				// Validation cannot see this (a when decides it): a streamed
+				// leg already answered, and a second model cannot follow.
+				sseError(w, fl, fmt.Errorf("step %q: a passthrough step cannot follow a streamed chat step", res.Passthrough.Name))
+				return
+			}
+			pin(res)
+			s.forward(w, r, res.Passthrough, req.Body, conv)
+			return
+		}
+		begin()
 		// The closing chunk is the answer step's text. When the walk ended
 		// on a call step the answer IS the streamed leg's text, already
 		// sent chunk by chunk — sending it again would double the reply.
@@ -272,16 +326,67 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 		s.writeRunError(w, err)
 		return
 	}
+	if res.Passthrough != nil {
+		pin(res)
+		s.forward(w, r, res.Passthrough, req.Body, conv)
+		return
+	}
 	chatReply(w, s.cfg.Name, res.Answer)
 }
 
+// forward is the passthrough step: the client's own request goes to the
+// step's model through the node's API and the reply is relayed as it comes
+// — status, content type, Retry-After and body, flushed per read so a
+// stream stays live. A refusal (429/503) reaches the client's node as this
+// backend's refusal, so the node's retry-before-the-first-byte path engages.
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, step *hybrid.Step, body []byte, conv string) {
+	ctx := r.Context()
+	if step.Timeout > 0 {
+		// Only an explicit timeout: a generation's length is the client's
+		// business, and the default call timeout would cut a long answer.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, step.Timeout)
+		defer cancel()
+	}
+	resp, err := s.caller.Forward(ctx, step.Model, body, r.Header, step.StripWords, conv)
+	if err != nil {
+		s.writeRunError(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	for _, k := range []string{"Content-Type", "Retry-After"} {
+		if v := resp.Header.Get(k); v != "" {
+			w.Header().Set(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	fl, _ := w.(http.Flusher)
+	buf := make([]byte, 32<<10)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return // the client is gone; the deferred close ends the leg
+			}
+			if fl != nil {
+				fl.Flush()
+			}
+		}
+		if rerr != nil {
+			return
+		}
+	}
+}
+
 // lastUserContent is the text of the request's last user message: the
-// program's {{ .Input }}.
+// program's {{ .Input }}. Content is a string or an array of parts (OpenAI's
+// multimodal shape, and what the Messages dialect's translation produces);
+// the text parts are joined and every other part is ignored.
 func lastUserContent(body []byte) string {
 	var doc struct {
 		Messages []struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
 	if json.Unmarshal(body, &doc) != nil {
@@ -289,10 +394,35 @@ func lastUserContent(body []byte) string {
 	}
 	for i := len(doc.Messages) - 1; i >= 0; i-- {
 		if doc.Messages[i].Role == "user" {
-			return doc.Messages[i].Content
+			return contentText(doc.Messages[i].Content)
 		}
 	}
 	return ""
+}
+
+func contentText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var sb strings.Builder
+	for _, p := range parts {
+		if p.Type != "text" || p.Text == "" {
+			continue
+		}
+		if sb.Len() > 0 {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(p.Text)
+	}
+	return sb.String()
 }
 
 // wantsStream reports whether the request asked for a streamed reply.
@@ -308,7 +438,7 @@ func wantsStream(body []byte) bool {
 func lastChatStep(rules *hybrid.Rules) string {
 	name := ""
 	for _, s := range rules.Steps {
-		if s.IsCall() && !s.SystemOne {
+		if s.IsCall() && !s.SystemOne && !s.Passthrough {
 			name = s.Name
 		}
 	}

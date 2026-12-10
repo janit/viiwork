@@ -28,6 +28,10 @@ type Result struct {
 	Errors []string
 	// Timings records each step's wall-clock duration.
 	Timings []StepTiming
+	// Passthrough is the passthrough step the walk ended on, nil when it
+	// ended otherwise. The run does not call its model: the backend forwards
+	// the client's own request there and relays the reply.
+	Passthrough *Step
 }
 
 // StepTiming records one step's duration.
@@ -134,7 +138,7 @@ func Run(ctx context.Context, rules *Rules, caller Caller, self, input string, o
 			}
 		}
 		if s.Answer != "" {
-			tmpl, err := template.New("answer").Parse(s.Answer)
+			tmpl, err := template.New("answer").Funcs(templateFuncs).Parse(s.Answer)
 			if err != nil {
 				return Result{}, fmt.Errorf("steps: answer %q: %w", s.Name, err)
 			}
@@ -144,6 +148,10 @@ func Run(ctx context.Context, rules *Rules, caller Caller, self, input string, o
 			}
 			res.Answer = sb.String()
 			res.AnswerFromAnswerStep = true
+			return res, nil
+		}
+		if s.Passthrough {
+			res.Passthrough = s
 			return res, nil
 		}
 		// A call step.
@@ -204,7 +212,7 @@ func callStep(ctx context.Context, caller Caller, s *Step, data templateData, cf
 	defer cancel()
 	prompt := s.Prompt
 	if !s.SystemOne && s.Prompt != "" {
-		tmpl, err := template.New("prompt").Parse(s.Prompt)
+		tmpl, err := template.New("prompt").Funcs(templateFuncs).Parse(s.Prompt)
 		if err != nil {
 			return StepResult{}, fmt.Errorf("step %q: prompt: %w", s.Name, err)
 		}

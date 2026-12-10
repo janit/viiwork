@@ -136,6 +136,34 @@ func TestCommandRowModeEvenSplit(t *testing.T) {
 	}
 }
 
+// An operator's --tensor-split is their split, and a build's --fit refuses to
+// adjust parameters the user has fixed ("tensor_split already set by user,
+// abort"), so the generated one must not be emitted next to it.
+func TestCommandOperatorTensorSplitSkipsGenerated(t *testing.T) {
+	m := parseModel(t, "  - name: m\n    engine: llamacpp\n    path: /models/m.gguf\n    gpus: [0, 1]\n    gpus_per_backend: 2\n    context: 4096\n    args: [\"--tensor-split\", \"3,1\"]\n")
+	cmd := command(t, testEngine(16, 247*gib, gib, nil), m, 0)
+	var at []int
+	for i, a := range cmd.Args {
+		if a == "--tensor-split" {
+			at = append(at, i)
+		}
+	}
+	if len(at) != 1 || cmd.Args[at[0]+1] != "3,1" {
+		t.Errorf("the operator's --tensor-split must be the only one: %v", cmd.Args)
+	}
+}
+
+func TestCommandOperatorFitSkipsGeneratedTensorSplit(t *testing.T) {
+	m := parseModel(t, "  - name: m\n    engine: llamacpp\n    path: /models/m.gguf\n    gpus: [0, 1]\n    gpus_per_backend: 2\n    context: 4096\n    args: [\"--fit\", \"on\"]\n")
+	cmd := command(t, testEngine(16, 247*gib, gib, nil), m, 0)
+	if slices.Contains(cmd.Args, "--tensor-split") {
+		t.Errorf("with --fit the engine must not generate --tensor-split (fit aborts on a user-set one): %v", cmd.Args)
+	}
+	if !slices.Contains(cmd.Args, "--fit") || !slices.Contains(cmd.Args, "--split-mode") {
+		t.Errorf("--fit and --split-mode must still be passed: %v", cmd.Args)
+	}
+}
+
 func TestCommandCPUModel(t *testing.T) {
 	m := parseModel(t, "  - name: tiny\n    engine: llamacpp\n    path: /models/tiny.gguf\n    context: 2048\n")
 	cmd := command(t, testEngine(4, 16*gib, gib, nil), m, 0)

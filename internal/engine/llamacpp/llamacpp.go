@@ -134,7 +134,15 @@ func (e *Engine) Command(s engine.Spec) (engine.Command, error) {
 		if mode == "" {
 			mode = SplitLayer
 		}
-		args = append(args, "--split-mode", mode, "--tensor-split", tensorSplit(o.SplitWeights, len(s.GPUs)))
+		args = append(args, "--split-mode", mode)
+		// --tensor-split is skipped when the operator sets it or asks for
+		// --fit: a build's --fit refuses to adjust parameters the user has
+		// already fixed ("tensor_split already set by user, abort"), and fit
+		// sizes the split itself. An operator who sets --tensor-split is
+		// steering the split by hand, --fit or not.
+		if !hasAnyArg(s.Args, "--tensor-split", "-ts") && !hasAnyArg(s.Args, "--fit") {
+			args = append(args, "--tensor-split", tensorSplit(o.SplitWeights, len(s.GPUs)))
+		}
 		if mode == SplitRow {
 			args = append(args, "--main-gpu", strconv.Itoa(o.MainGPU))
 		}

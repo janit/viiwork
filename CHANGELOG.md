@@ -1,5 +1,37 @@
 # Changelog
 
+## v2.18.0
+
+- **A hybrid can be a router** (`docs/hybrid.md`, "Routing: passthrough
+  steps"). A `passthrough: true` step ends the run by forwarding the
+  client's whole request (history, system prompt, tools, `stream`, every
+  parameter, the session key) to its model with only the name changed, and
+  relays the reply as that model wrote it, so its `model` field names the
+  model that answered. Fallback is the alias table's: point the step at an
+  alias with fallbacks, which moves only when no member serves the target.
+  `strip_words` removes routing keywords from the user's messages before the
+  forward, so the model never sees them.
+- **Sticky conversations** (`sticky:` in a rules file). A conversation keeps
+  the passthrough step its first turn took, so the routed model's host reuses
+  its KV cache: a pinned turn skips the program (no gate's latency) and goes
+  straight there. Its key is the client's `X-Session-Affinity` or
+  `X-Session-Id`, else a hash of its system prompt and first user message,
+  which a client's title or summary request does not share; the key goes on
+  as `X-Session-Affinity`, so the mesh keeps the conversation on one host
+  too. `unless` re-routes, `ttl` (1h) forgets an idle one, and the table
+  holds 4096 conversations in the backend's memory.
+- **Rules templates gain functions**: `contains`, `hasPrefix`, `hasSuffix`,
+  `lower`, `trim`, `firstWord`, `lastWord` (a keyword typed at either end of
+  a message, which a request quoting that message mid-text does not have)
+  and `has` (whether a step produced a result).
+- **Hybrid fixes.** `.Input` reads the text parts of an array-of-parts user
+  message, which it used to read as empty. A `stream: true` run that fails
+  before its first chunk answers with a real status (a 429/503 the node
+  retries) instead of an SSE error event on a 200.
+- **llama.cpp: the generated `--tensor-split` steps aside** when the operator
+  set one in `args` or asked for `--fit`: a build's `--fit` refuses to adjust
+  parameters the user has already fixed, and an operator's split is theirs.
+
 ## v2.17.0
 
 - **Hybrid models: a rule program over the fleet** (v2.17, `docs/hybrid.md`).

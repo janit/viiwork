@@ -71,10 +71,19 @@ steps:
 | `timeout` | call steps | duration; default 60s |
 | `on_timeout`, `on_error` | call steps | name of a later step to jump to; default abort |
 | `answer` | answer steps | the terminal reply template |
+| `passthrough` | chat call steps | `true` → the step ends the run by forwarding the **client's whole request** (messages, system prompt, tools, `stream`, every parameter) to `model` with only the model name changed, and relaying the reply as that model wrote it. Takes no `prompt`, `temperature`, `json_output` or `on_*`; `timeout` applies only when set |
+| `strip_words` | passthrough steps | words removed from the text of every user message before the forward (routing keywords the model should not see) |
 
 ### Template data
 
-- `{{ .Input }}` — the request's last user content.
+- `{{ .Input }}` — the request's last user content: a string, or the text
+  parts of an array of parts joined by newlines.
+- Functions beyond text/template's built-ins: `contains`, `hasPrefix`,
+  `hasSuffix` (the `strings` functions), `lower`, `trim`, `firstWord` and
+  `lastWord` (the input's first and last whitespace-separated words: a
+  keyword typed at either end of a message, which a client's title or
+  summary request quoting that message mid-text does not have), and `has` (`{{ has .Steps "gate" }}`: whether a step produced a
+  result — indexing an absent step gives nil, which no comparison accepts).
 - `{{ .Steps }}` — a map of step name → result: `{p, verdict}` for a
   systemone step, `{text}` (plus `{json}` when `json_output` parsed) for a
   chat step. A skipped or failed step is absent.
@@ -111,6 +120,66 @@ call step that cannot be skipped).
 - The hybrid is a normal **text** model: it appears in `/v1/models`, earns
   capacity reports and dashboards, can be an alias target, and peers forward
   to it like any other model.
+
+## Routing: passthrough steps
+
+A hybrid whose steps end on `passthrough` is a **router**: the earlier steps
+decide, and the client then talks to the chosen model as if it had named it.
+History, tools and streaming are the client's own, so it suits chat clients
+and coding agents, which a prompt-templated chat step (system = the rendered
+prompt, user = `.Input`) does not. The reply's `model` field names the model
+that answered. A session key (`X-Session-Affinity`, `X-Session-Id`) goes with
+the forward, so the mesh keeps a session's turns on one warm cache.
+
+**Fallback belongs to the alias table, not the rules.** Point a passthrough
+step at an alias whose fallbacks say where to go when the target is not
+served: the alias moves to a fallback only when no member serves the target,
+and a target that is served but full queues. An `on_error` on a passthrough
+step is refused, since once a byte is relayed there is nowhere to jump.
+
+```yaml
+steps:
+  - name: gate-hard
+    model: clef-flash
+    systemone: true
+    when: '{{ not (contains .Input "EFFORT_IS_HARD") }}'
+    question: "Is this a hard coding task?"
+    criteria: {"true": "hard: ...", "false": "not hard: ..."}
+    timeout: 10s
+    on_error: route-hard           # Clef down: fall through to the default
+    on_timeout: route-hard
+  - name: route-hard
+    model: coder-hard              # an alias, e.g. GLM-5.3-Flash, fallback qwen3.8-flash-next
+    passthrough: true
+    when: '{{ or (contains .Input "EFFORT_IS_HARD") (and (has .Steps "gate-hard") (index .Steps "gate-hard" "verdict")) }}'
+  - name: route-default
+    model: coder-medium
+    passthrough: true
+```
+
+**Sticky conversations** (`sticky:`, top level) keep a conversation on the
+passthrough step its first routed turn took, so the routed model's host can
+reuse that conversation's KV cache:
+
+```yaml
+sticky:
+  ttl: 1h                                   # idle lifetime, default 1h
+  unless: '{{ eq (lastWord .Input) "REROUTE" }}'   # true: run afresh and re-pin
+```
+
+A pinned turn skips the program (no gate's latency) and goes straight to the
+step's model. A conversation is the client's `X-Session-Affinity` or
+`X-Session-Id`, else a hash of its system and developer messages and its
+first user message, which do not change as it grows; a client's title or
+summary request has a different first message, so it is a conversation of
+its own. Every forward carries that key as `X-Session-Affinity` when the
+client sent none, so the mesh keeps the conversation on one host too. The
+table holds 4096 conversations in the backend's memory; a restart forgets
+them, and the next turn is routed afresh. A KV cache never moves between
+models: a re-pin to another model reads the whole prompt once.
+
+A passthrough step cannot follow a chat step that streamed: the client has
+already received one model's reply.
 
 ## What it is not
 
