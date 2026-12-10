@@ -1,5 +1,45 @@
 # Changelog
 
+## v2.17.0
+
+- **Hybrid models: a rule program over the fleet** (v2.17, `docs/hybrid.md`).
+  A hybrid is a fake model in the spirit of an alias being a fake model that
+  is a link: one name clients call like any other model — `/v1/models`,
+  `viiwork top`, autodiscovery, aliases, the mesh — backed by a group of real
+  endpoints and a rule program written in the configuration. New engine
+  **`hybrid`**: the backend is a small Go process with no weights — the
+  node's own binary, as `viiwork hybrid-backend` — that runs an ordered rule
+  program over other models on the mesh and answers as one model. New engine
+  block-free; `models[].path` is the rules file, not weights (the `strata`
+  precedent), validated when the node loads and again when a backend starts,
+  so bad rules refuse the model up front. No GPUs, no VRAM: the backend runs
+  on the CPU, and `parallel` is the number of concurrent judgements. The
+  engine has no block of its own.
+  - **The first use case** is the scope-drift judgement: gate with a decision
+    model (~0.2 s), judge with a chat model only when the gate's probability
+    earns it, and answer from the gate alone when the judge is down.
+  - **The rules file** (`docs/hybrid.md`): ordered steps, each a call step
+    (`model:` a mesh model, chat or decision) or an answer step (`answer:` a
+    terminal template); `when` renders a Go template over `.Steps` and
+    `.Input` to a boolean and skips a step when false; per-step timeouts with
+    `on_timeout`/`on_error` jumps to a later step; `systemone: true` asks a
+    decision model a typed question (`POST /v1/systemone`, result `{p,
+    verdict}`), otherwise the step is a chat completion; `json_output` parses
+    a chat reply into the step result; the program must have at least one
+    terminal path, and a step may not name the hybrid itself (the loop guard
+    refuses it at load and at run).
+  - **The backend** binds 127.0.0.1 only, on the node-assigned loopback port,
+    and answers only to its own model's name; a request that finds no free
+    slot is refused with 429 (the node treats it like any backend's refusal);
+    `stream: true` passes the generating leg's SSE through and closes with
+    the answer step's text. A hybrid is a normal text model: published,
+    routable, aliasable, peer-forwarded like any other.
+  - The node publishes its own API URL to the engine environment as
+    `VIIWORK_SELF_API` once it has listened, and the engine refuses to launch
+    a hybrid backend without it — a backend that cannot reach the node would
+    fail at its first request, and the startup timeout is where an operator
+    would find out.
+
 ## v2.16.0
 
 - **Decision models: `POST /v1/systemone`** (v2.16, `docs/systemone.md`).

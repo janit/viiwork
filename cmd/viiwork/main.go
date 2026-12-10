@@ -24,6 +24,7 @@ import (
 	"github.com/janit/viiwork/v2/internal/cost"
 	"github.com/janit/viiwork/v2/internal/engine"
 	"github.com/janit/viiwork/v2/internal/enginesync"
+	"github.com/janit/viiwork/v2/internal/hybrid/backend"
 	"github.com/janit/viiwork/v2/internal/joincode"
 	"github.com/janit/viiwork/v2/internal/modelscli"
 	"github.com/janit/viiwork/v2/internal/node"
@@ -116,6 +117,11 @@ func run(args []string, env runEnv) int {
 	if len(args) > 0 && args[0] == "engine-sync" {
 		return engineSync(args[1:], env)
 	}
+	if len(args) > 0 && args[0] == "hybrid-backend" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		return hybridBackend(ctx, args[1:], env)
+	}
 	if len(args) > 0 && args[0] == "uninstall" {
 		in := env.stdin
 		if in == nil {
@@ -154,7 +160,7 @@ func run(args []string, env runEnv) int {
 	engineReqs := fs.Bool("engine-requirements", false, "print the minimum engine versions this binary needs, as JSON, and exit")
 	buildInfo := fs.Bool("build-info", false, "print the version, the llama.cpp pin and its macOS digest as JSON, and exit")
 	fs.Usage = func() {
-		fmt.Fprintf(env.stderr, "usage: viiwork [--config path] [--version]\n       viiwork alias <command> ...\n       viiwork top [--node host:port] [--host name] [--once]\n       viiwork update [status|rollback] ...\n       viiwork update cli [--to PATH] [--dry-run]   (this machine's CLI onto the release its node runs; sudo where the CLI is root's)\n       viiwork join-code [--open] [--config path]\n       viiwork init\n       viiwork stop | start   (this machine's node: it leaves the mesh, every model stops)\n       viiwork down | up [model...]   (this machine's models only: GPUs freed, the node stays in the mesh)\n       viiwork uninstall [--yes] [--delete-models] [--keep-images] [--from-config]\n       viiwork engine-sync   (run by systemd on a Docker install; see docs/releases.md)\n\n")
+		fmt.Fprintf(env.stderr, "usage: viiwork [--config path] [--version]\n       viiwork alias <command> ...\n       viiwork top [--node host:port] [--host name] [--once]\n       viiwork update [status|rollback] ...\n       viiwork update cli [--to PATH] [--dry-run]   (this machine's CLI onto the release its node runs; sudo where the CLI is root's)\n       viiwork join-code [--open] [--config path]\n       viiwork init\n       viiwork stop | start   (this machine's node: it leaves the mesh, every model stops)\n       viiwork down | up [model...]   (this machine's models only: GPUs freed, the node stays in the mesh)\n       viiwork uninstall [--yes] [--delete-models] [--keep-images] [--from-config]\n       viiwork engine-sync   (run by systemd on a Docker install; see docs/releases.md)\n       viiwork hybrid-backend --rules FILE --listen 127.0.0.1:PORT --api URL --name MODEL [--parallel N]   (the hybrid engine backend; launched by the node, see docs/hybrid.md)\n\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -299,6 +305,39 @@ func handover(stateDir string, managed bool, args []string, env runEnv) (int, bo
 // a hand-built one.
 func managedInstall(configPath string) bool {
 	return runtime.GOOS == "linux" && configPath == install.ConfigFile && install.ManagedInstall(install.ManifestFile)
+}
+
+// hybridBackend is the hybrid engine's backend, launched by the node itself
+// (the engine's Command is `viiwork hybrid-backend ...`): one model's rule
+// program served over the node's API. Thin by design — every rule lives in
+// internal/hybrid/backend.
+func hybridBackend(ctx context.Context, args []string, env runEnv) int {
+	fs := flag.NewFlagSet("hybrid-backend", flag.ContinueOnError)
+	fs.SetOutput(env.stderr)
+	rules := fs.String("rules", "", "the model's rules file (models[].path)")
+	listen := fs.String("listen", "", "bind address; must be 127.0.0.1 with a port")
+	api := fs.String("api", "", "the node's API base URL the legs call (e.g. http://127.0.0.1:8086)")
+	name := fs.String("name", "", "the model id this backend answers to")
+	parallel := fs.Int("parallel", 1, "concurrent judgements (slots)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *rules == "" || *listen == "" || *name == "" {
+		fmt.Fprint(env.stderr, "usage: viiwork hybrid-backend --rules FILE --listen 127.0.0.1:PORT --api URL --name MODEL [--parallel N]\n\nLaunched by the node for a models[] entry with engine: hybrid; see docs/hybrid.md\n")
+		return 2
+	}
+	srv, err := backend.New(backend.Config{
+		Rules: *rules, Name: *name, Parallel: *parallel, API: *api, Listen: *listen,
+	})
+	if err != nil {
+		fmt.Fprintf(env.stderr, "viiwork hybrid-backend: %v\n", err)
+		return 1
+	}
+	if err := srv.Run(ctx); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(env.stderr, "viiwork hybrid-backend: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // engineSync is the engine helper, run as root on a Docker install's host by

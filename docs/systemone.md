@@ -150,3 +150,7 @@ does carry them, with their `modality` and their hosts — and from
   lifetime rules are not.
 - **Not a second dialect.** The C8 seam stays a translation contract;
   `/v1/systemone` is a first-class inference path that travels unchanged.
+
+A decision model is also the natural first step of a **hybrid**
+([hybrid.md](hybrid.md)): a hybrid rule program can call one with
+`systemone: true`, and the question travels the mesh like any question.

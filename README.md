@@ -149,8 +149,9 @@ models:
 | `freetoken` | `ft serve` | one card per process, MoE experts in host RAM |
 | `strata` | `python -m serve.server` (Strata) | Qwen3.8-Flash-Next and Qwen4-35B-A3B, layers split across a backend's cards |
 | `systemone` | `llama-server` (decision mode) | typed questions on `POST /v1/systemone`, no text generation → [systemone](docs/systemone.md) |
+| `hybrid` | the node's own binary (`viiwork hybrid-backend`) | no weights: a rule program over the fleet's models → [hybrid](docs/hybrid.md) |
 
-All five can run on one node. Adding an engine is one package plus one line.
+All six can run on one node. Adding an engine is one package plus one line.
 → [docs/adding-an-engine.md](docs/adding-an-engine.md)
 
 ## Models and hardware
@@ -229,6 +230,7 @@ darwin/arm64. → [BUILDS.md](BUILDS.md) · [docs/releases.md](docs/releases.md)
 | [releases.md](docs/releases.md) | Verifying, updating, publishing |
 | [macos.md](docs/macos.md) | A Mac as a node |
 | [thinking-models.md](docs/thinking-models.md) | Controlling reasoning output |
+| [hybrid.md](docs/hybrid.md) | Hybrid models: a rule program over the fleet |
 | [adding-an-engine.md](docs/adding-an-engine.md) | The engine contract |
 | [energy-store-format.md](docs/energy-store-format.md) | Energy file format |
 | [tensor-split-design.md](docs/tensor-split-design.md) | Multi-GPU backends |

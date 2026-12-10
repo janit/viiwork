@@ -618,7 +618,15 @@ func (n *Node) Run(ctx context.Context) error {
 		n.apiPort.Store(int32(tcp.Port))
 	}
 	n.apiAddr.Store(ln.Addr().String())
-	n.selfAddr.Store(selfDialAddr(ln.Addr()))
+	self := selfDialAddr(ln.Addr())
+	n.selfAddr.Store(self)
+	// The hybrid engine's Command runs in this process and reads the
+	// environment (the child env is built later, from os.Environ), so the
+	// node's own API URL goes into the process environment, not only into
+	// the child env: set once, before any engine launch.
+	if err := os.Setenv("VIIWORK_SELF_API", "http://"+self); err != nil {
+		n.logf("api: cannot publish VIIWORK_SELF_API to the environment: %v", err)
+	}
 	if wildcardHost(cfg.API.Host) {
 		n.logf("api: listening on every network interface (api.host %q). The API authenticates nothing — "+
 			"inference, prompt history, aliases and power control are open to every network this machine is on. "+

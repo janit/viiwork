@@ -1,0 +1,257 @@
+package hybrid
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// maxRulesSize bounds what is read from models[].path. A real rules file is
+// a few kilobytes; the same guard as Strata's config file: a model of many
+// gigabytes left in place must not be read into the node to find that out.
+const maxRulesSize = 1 << 20
+
+// DefaultTimeout bounds one call step when the rules say nothing.
+const DefaultTimeout = 60 * time.Second
+
+// DefaultThreshold is the verdict cut of a systemone step when the rules
+// say nothing: verdict = p >= threshold.
+const DefaultThreshold = 0.5
+
+// Rules is a parsed and validated rules file.
+type Rules struct {
+	Steps []Step
+}
+
+// Step is one entry of steps[]. A step is either a call step (Model set)
+// that reaches a model of the mesh, or an answer step (Answer set) that
+// ends the run with a rendered reply.
+type Step struct {
+	Name  string
+	Model string
+	// SystemOne selects the decision leg: POST /v1/systemone with
+	// Question/Criteria, result {p, verdict}.
+	SystemOne bool
+	// Question and Criteria are the decision leg's typed question.
+	Question string
+	Criteria map[string]string
+	// Prompt is the chat leg's prompt template, over .Input and .Steps.
+	Prompt string
+	// Temperature is passed through on the chat leg.
+	Temperature float64
+	// JSONOutput parses the chat reply as JSON into the step result.
+	JSONOutput bool
+	// Threshold is the verdict cut of a systemone step.
+	Threshold float64
+	// When is a template rendered to a boolean; false skips the step.
+	When string
+	// Timeout bounds the call; 0 means DefaultTimeout.
+	Timeout time.Duration
+	// OnTimeout and OnError name a later step to jump to; empty aborts.
+	OnTimeout string
+	OnError   string
+	// Answer is the terminal reply template of an answer step.
+	Answer string
+}
+
+// IsCall reports whether the step reaches a model.
+func (s Step) IsCall() bool { return s.Model != "" }
+
+// index is the position of every step name.
+func (r *Rules) index() map[string]int {
+	m := make(map[string]int, len(r.Steps))
+	for i, s := range r.Steps {
+		m[s.Name] = i
+	}
+	return m
+}
+
+// Load reads and validates a rules file. Every error names the YAML path
+// (steps[1].when: ...), the strata discipline: the operator edits the file
+// the error points at.
+func Load(path string) (*Rules, error) {
+	raw, err := readRules(path)
+	if err != nil {
+		return nil, err
+	}
+	// Load does not know the model's own name; the engine validates the loop
+	// guard with the name it was given (Parse's self), and the backend
+	// re-checks at run time.
+	return Parse(raw, "")
+}
+
+func readRules(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxRulesSize {
+		return nil, fmt.Errorf("%s: the rules file must be a regular file of at most %d bytes", path, maxRulesSize)
+	}
+	return os.ReadFile(path)
+}
+
+// rawRules mirrors the file with the node's own type. Values whose type is
+// loose (duration, optional number) stay strings or pointers so the error
+// can name the key the operator wrote.
+type rawRules struct {
+	Steps []rawStep `yaml:"steps"`
+}
+
+type rawStep struct {
+	Name        string
+	Model       string
+	SystemOne   bool
+	Question    string
+	Criteria    map[string]string
+	Prompt      string
+	Temperature *float64
+	JSONOutput  bool `yaml:"json_output"`
+	Threshold   *float64
+	When        string
+	Timeout     string
+	OnTimeout   string `yaml:"on_timeout"`
+	OnError     string `yaml:"on_error"`
+	Answer      string
+}
+
+// Parse decodes a rules document strictly and validates it. Self is the
+// hybrid model's own name: a step whose model is Self is refused (the loop
+// guard, at load).
+func Parse(raw []byte, self string) (*Rules, error) {
+	dec := yaml.NewDecoder(strings.NewReader(string(raw)))
+	dec.KnownFields(true)
+	var doc rawRules
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("parsing rules: %w", err)
+	}
+	if len(doc.Steps) == 0 {
+		return nil, fmt.Errorf("rules: steps: at least one step is required")
+	}
+	r := &Rules{Steps: make([]Step, len(doc.Steps))}
+	for i, rs := range doc.Steps {
+		s := Step{
+			Name: rs.Name, Model: rs.Model, SystemOne: rs.SystemOne,
+			Question: rs.Question, Criteria: rs.Criteria, Prompt: rs.Prompt,
+			JSONOutput: rs.JSONOutput, When: rs.When,
+			OnTimeout: rs.OnTimeout, OnError: rs.OnError, Answer: rs.Answer,
+		}
+		if rs.Temperature != nil {
+			s.Temperature = *rs.Temperature
+		}
+		s.Threshold = DefaultThreshold
+		if rs.Threshold != nil {
+			s.Threshold = *rs.Threshold
+		}
+		if rs.Timeout != "" {
+			d, err := time.ParseDuration(rs.Timeout)
+			if err != nil {
+				return nil, fmt.Errorf("steps[%d].timeout %q: %w", i, rs.Timeout, err)
+			}
+			s.Timeout = d
+		}
+		r.Steps[i] = s
+	}
+	if err := r.Validate(self); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Validate enforces the rules of docs/hybrid.md. Every error names the YAML
+// path of the key it refuses.
+func (r *Rules) Validate(self string) error {
+	if len(r.Steps) == 0 {
+		return fmt.Errorf("rules: steps: at least one step is required")
+	}
+	seen := map[string]int{}
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		p := fmt.Sprintf("steps[%d]", i)
+		if s.Name == "" || strings.ContainsAny(s.Name, " \t\n") {
+			return fmt.Errorf("%s.name %q must be non-empty and contain no whitespace", p, s.Name)
+		}
+		if j, dup := seen[s.Name]; dup {
+			return fmt.Errorf("%s.name %q is already used by steps[%d]", p, s.Name, j)
+		}
+		seen[s.Name] = i
+		call, answer := s.IsCall(), s.Answer != ""
+		switch {
+		case call && answer:
+			return fmt.Errorf("%s: set model or answer, not both", p)
+		case !call && !answer:
+			return fmt.Errorf("%s: a step is a call step (model:) or an answer step (answer:), and this is neither", p)
+		}
+		if call {
+			if s.Model == "" {
+				return fmt.Errorf("%s.model must not be empty", p)
+			}
+			if s.Model == self {
+				return fmt.Errorf("%s.model %q is the hybrid model itself: a step may not call the program that runs it", p, s.Model)
+			}
+			if s.SystemOne {
+				if s.Question == "" {
+					return fmt.Errorf("%s: a systemone step needs question and criteria", p)
+				}
+				if len(s.Criteria) == 0 {
+					return fmt.Errorf("%s: a systemone step needs question and criteria", p)
+				}
+			} else if s.Prompt == "" {
+				return fmt.Errorf("%s: a chat step needs prompt", p)
+			}
+			if s.Threshold <= 0 || s.Threshold > 1 {
+				return fmt.Errorf("%s.threshold %v must be between 0 and 1", p, s.Threshold)
+			}
+			if s.Timeout < 0 {
+				return fmt.Errorf("%s.timeout must be >= 0", p)
+			}
+		}
+		if s.When != "" {
+			if _, err := compileWhen(s.When); err != nil {
+				return fmt.Errorf("%s.when: %w", p, err)
+			}
+		}
+	}
+	// on_* names a LATER step, checked after every name is known (a jump may
+	// forward to a step defined below it): backwards or to nowhere would loop
+	// the walk or lose the jump at run time.
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		p := fmt.Sprintf("steps[%d]", i)
+		for _, jump := range []struct{ key, to string }{{"on_timeout", s.OnTimeout}, {"on_error", s.OnError}} {
+			if jump.to == "" {
+				continue
+			}
+			j, ok := seen[jump.to]
+			if !ok {
+				return fmt.Errorf("%s.%s %q names no step", p, jump.key, jump.to)
+			}
+			if j <= i {
+				return fmt.Errorf("%s.%s %q must name a later step (steps[%d] is not)", p, jump.key, jump.to, j)
+			}
+		}
+	}
+	// At least one terminal path (docs/hybrid.md): an answer step always
+	// ends the run, and a step with no when always runs. A program whose
+	// every step carries a when that can render false has no way to
+	// finish — it answers an empty 200 forever — so it is refused here.
+	// A rules file of call steps only also finishes (the last result
+	// answers), and one answer step anywhere is enough.
+	hasTerminal := false
+	for i := range r.Steps {
+		if r.Steps[i].Answer != "" || r.Steps[i].When == "" {
+			hasTerminal = true
+			break
+		}
+	}
+	if !hasTerminal {
+		return fmt.Errorf("rules: steps: the program needs a terminal path: at least one answer step, or one step with no when (a program whose every step can be skipped answers nothing)")
+	}
+	return nil
+}
+
+// compileWhen parses a when template once, at load.
+func compileWhen(when string) (*whenTemplate, error) { return parseWhen(when) }

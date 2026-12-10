@@ -55,8 +55,8 @@ was llama.cpp's total, divided across slots — carrying the old number over
 multiplies VRAM use by `parallel`.
 
 The engine named in `engine:` owns the YAML block below it (`llamacpp:`, `vllm:`,
-`freetoken:`, `strata:`); see [Engines](../README.md#engines) in the README and
-[adding-an-engine.md](adding-an-engine.md).
+`freetoken:`, `strata:`, `systemone:`, `hybrid:`); see [Engines](../README.md#engines)
+in the README and [adding-an-engine.md](adding-an-engine.md).
 
 `startup_timeout` is per model, and its default comes from the engine: **10
 minutes** for llama.cpp, **20** for vLLM, **30** for FreeToken, which fills a GPU
@@ -176,6 +176,23 @@ within what is left of 80 s after its requests have drained (at least
         local: true
         saves: lazy
         save_dir: /var/lib/viiwork/slots/qwen
+```
+
+**For `engine: hybrid`, `path` is not a weights file.** It is the model's rule
+program — a YAML document of ordered steps over other models on the mesh, the
+`strata` precedent again: the path is config, and the engine validates it when
+the node loads and again when a backend launches, so bad rules refuse the model
+up front. A hybrid has no GPUs and no weights: its backend is the node's own
+binary, running on the CPU, and `parallel` is the number of concurrent
+judgements. See [hybrid.md](hybrid.md) for the rules file's keys.
+
+```yaml
+models:
+  - name: manager
+    engine: hybrid
+    path: /etc/viiwork/hybrid/manager.yaml   # the rule program, not weights
+    parallel: 2
+    context: 32768          # what the mesh publishes; the judge's real cap
 ```
 
 ## Tensor-split mode

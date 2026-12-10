@@ -206,6 +206,18 @@ models:
   #     # threads: 0           # 0 = auto (cores / backends)
   #     # mmproj: /models/mmproj-clef.f16.gguf   # only for questions that carry images
 
+  # A hybrid (docs/hybrid.md): a fake model in the spirit of an alias being a
+  # fake model that is a link — one name clients call like any other model,
+  # backed by other models on the mesh and a rule program in the configuration.
+  # `path` is the rules file, not weights; the engine validates it before a
+  # backend starts, so bad rules refuse the model up front. No GPUs, no
+  # weights: the backend is the node's own binary and runs on the CPU.
+  # - name: manager
+  #   engine: hybrid
+  #   path: /etc/viiwork/hybrid/manager.yaml
+  #   parallel: 2              # concurrent judgements (slots)
+  #   context: 32768           # what the mesh publishes; the judge's real cap
+
   # A model fetched and seeded by the host's viiwork-parrot instead of a local
   # file (docs/models.md). Set path or source, not both.
   # - name: granite-4.2-8b

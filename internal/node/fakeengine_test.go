@@ -63,6 +63,14 @@ func TestMain(m *testing.M) {
 	case "strata":
 		serveFakeStrata()
 		os.Exit(0)
+	case "hybrid-backend":
+		// The hybrid engine launches the node's own binary as its backend;
+		// in the node tests that is this test binary, which runs the REAL
+		// backend (internal/hybrid/backend) against a fake node API
+		// (FAKE_HYBRID_API), so the whole path — node, supervisor, backend
+		// subprocess, node API — runs without a GPU.
+		runHybridBackendHelper()
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
