@@ -185,6 +185,21 @@ func TestParseErrors(t *testing.T) {
 			want: "availability.fail_after must be >= 0",
 		},
 		{
+			name: "max_input_chars on a passthrough step",
+			body: "steps:\n  - name: a\n    model: m\n    passthrough: true\n    max_input_chars: 1000\n",
+			want: "steps[0].max_input_chars applies only to a gate or chat step",
+		},
+		{
+			name: "max_input_chars too small",
+			body: "steps:\n  - name: a\n    model: m\n    prompt: p\n    max_input_chars: 50\n",
+			want: "steps[0].max_input_chars 50 is below 200",
+		},
+		{
+			name: "negative max_input_chars",
+			body: "steps:\n  - name: a\n    model: m\n    prompt: p\n    max_input_chars: -1\n",
+			want: "steps[0].max_input_chars must be >= 0",
+		},
+		{
 			name: "unknown availability key",
 			body: "availability:\n  after: 5m\nsteps:\n  - name: a\n    model: m\n    prompt: p\n",
 			want: "after",

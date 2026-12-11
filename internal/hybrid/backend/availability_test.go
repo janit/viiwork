@@ -231,3 +231,15 @@ func TestNoFailAfterNeverRefuses(t *testing.T) {
 		t.Errorf("got %d, want 200", w.Code)
 	}
 }
+
+func TestRoutingLineSaysWhenAGateFailed(t *testing.T) {
+	node := healthyNode()
+	node.gateDown = true
+	srv, _, logs := newAvailBackend(t, node, availRules)
+	if w := do(t, srv, busyReq("question", "")); w.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", w.Code)
+	}
+	if !logs.has("gate-hard=error") || logs.has("no gate asked") {
+		t.Errorf("a failed gate must be logged as gate-hard=error: %v", logs.lines)
+	}
+}

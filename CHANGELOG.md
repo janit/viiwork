@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.18.2
+
+- **A hybrid gate can cap its input** (`max_input_chars`, `docs/hybrid.md`).
+  A longer input keeps its first quarter and last three quarters of the cap,
+  with a marker naming how much was left out, so a decision model with a
+  fixed batch still sees the ask at either end of a long pasted turn. Clef's
+  4096-token batch refused a turn of 8,804 tokens, and the gate's error path
+  sent it to medium ungraded; routing-coder now caps both gates at 10,000
+  characters (Go source fits to about 13,000; dense data runs about one
+  character a token and can still overflow).
+- **A gate that was asked and failed is logged as `<gate>=error`**, not as
+  "no gate asked".
+- **The gfx906 Strata image builds on 0.2.29.** Its patch adds
+  `STRATA_HIP_GFX906` to six CUDA-only guards of 0.2.29's grouped-batch path
+  (`session.cpp`, `verify.cpp`), whose kernels the HIP build does not compile,
+  so the engine failed to link.
+
 ## v2.18.1
 
 - **Strata 0.2.29** (`STRATA_VERSION`, commit `3f72fa2`): Qwen's updated MTP

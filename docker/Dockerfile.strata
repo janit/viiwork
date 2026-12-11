@@ -7,7 +7,9 @@
 # image upstream itself documents (docs/AMD_HIP.md, "gfx906").
 # docker/strata/gfx906-<version>.patch carries what v0.2.29 needs to compile:
 # two more HIP aliases since v0.2.28 (cudaMemset2DAsync for src/core/session.cpp,
-# cudaDevAttrIntegrated for src/kernels/cuda/qsa_select.cu), and
+# cudaDevAttrIntegrated for src/kernels/cuda/qsa_select.cu); STRATA_HIP_GFX906 added to
+# six CUDA-only guards of 0.2.29's grouped-batch path (session.cpp, verify.cpp), which
+# exclude STRATA_USE_HIP but not gfx906, so its kernels went unlinked; and
 # four HIP aliases in strata_hip.h (cudaDeviceGetP2PAttribute,
 # cudaDevP2PAttrNativeAtomicSupported and cudaDeviceGetPCIBusId for
 # src/core/peer_experts.cpp, new after 0.2.18; cudaErrorInvalidValue for

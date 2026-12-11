@@ -73,6 +73,7 @@ steps:
 | `answer` | answer steps | the terminal reply template |
 | `passthrough` | chat call steps | `true` → the step ends the run by forwarding the **client's whole request** (messages, system prompt, tools, `stream`, every parameter) to `model` with only the model name changed, and relaying the reply as that model wrote it. Takes no `prompt`, `temperature`, `json_output`, `on_timeout` or `on_error`; `timeout` applies only when set |
 | `strip_words` | passthrough steps | words removed from the text of every user message before the forward (routing keywords the model should not see) |
+| `max_input_chars` | gate and chat steps | caps the input the step sends; a longer one keeps its first quarter and last three quarters of the cap with a marker naming how much was left out, so a decision model with a fixed batch still sees the ask at either end of a long pasted turn. Characters, not tokens: code runs about 3 characters a token, dense data about 1. Default 0: whole. At least 200 |
 | `wait` | passthrough steps | duration; while the model refuses as busy (429/503 before the first byte) the step keeps asking until `wait` has passed. Default 0: ask once |
 | `on_busy` | passthrough steps | name of a later passthrough step that takes this one request when the model is still busy after `wait`; the sticky pin stays on this step |
 
@@ -224,8 +225,8 @@ availability:
 
 Every routing decision is one line in the node's log under the backend's
 id: the conversation (a short hash of its key), the step and model, and why
-(`pinned`, the gates' verdicts, or `no gate asked` when a keyword or a
-`when` chose), plus a line when a step waits, hands a turn to `on_busy`, is
+(`pinned`, the gates' verdicts, `<gate>=error` for a gate that was asked
+and failed, or `no gate asked` when a keyword or a `when` chose), plus a line when a step waits, hands a turn to `on_busy`, is
 refused, or when a model becomes unavailable or is served again.
 
 ## What it is not

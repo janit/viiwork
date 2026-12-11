@@ -223,7 +223,7 @@ func callStep(ctx context.Context, caller Caller, s *Step, data templateData, cf
 		prompt = sb.String()
 	}
 	req := CallRequest{
-		SystemOne: s.SystemOne, Model: s.Model, Input: data.Input,
+		SystemOne: s.SystemOne, Model: s.Model, Input: clipInput(data.Input, s.MaxInputChars),
 		Question: s.Question, Criteria: s.Criteria, Prompt: prompt,
 		Temperature: s.Temperature,
 	}
@@ -281,3 +281,21 @@ func isTimeout(err error) bool {
 // errorsIs is errors.Is, kept as a one-line seam so the timeout check reads
 // as the walker's own vocabulary.
 func errorsIs(err, target error) bool { return errors.Is(err, target) }
+
+// clipInput keeps an input within max characters (runes, so a multi-byte
+// character is never split): the first quarter and the last three quarters
+// of the budget, joined by a marker that says how much was left out. The
+// end gets more because a long turn is usually pasted material followed by
+// the ask. A max of 0, or an input within it, is returned as it is.
+func clipInput(input string, max int) string {
+	if max <= 0 {
+		return input
+	}
+	r := []rune(input)
+	if len(r) <= max {
+		return input
+	}
+	head := max / 4
+	tail := max - head
+	return string(r[:head]) + fmt.Sprintf("\n[... %d characters left out ...]\n", len(r)-head-tail) + string(r[len(r)-tail:])
+}

@@ -539,8 +539,8 @@ func convID(conv string) string {
 }
 
 // gateSummary is why a run ended on its passthrough step: the verdict of
-// every systemone gate that ran, in rules order, or that none ran (a keyword
-// or a when chose the step without asking).
+// every systemone gate that was asked, in rules order ("error" for one that
+// failed), or that none was asked (a keyword or a when chose the step).
 func (s *Server) gateSummary(res hybrid.Result) string {
 	var parts []string
 	for _, st := range s.rules.Steps {
@@ -549,6 +549,15 @@ func (s *Server) gateSummary(res hybrid.Result) string {
 		}
 		if r, ok := res.Steps[st.Name]; ok {
 			parts = append(parts, fmt.Sprintf("%s=%v", st.Name, r["verdict"]))
+			continue
+		}
+		// Timed but no result: the gate was asked and failed, and an
+		// on_error or on_timeout jump went on without its verdict.
+		for _, t := range res.Timings {
+			if t.Name == st.Name {
+				parts = append(parts, st.Name+"=error")
+				break
+			}
 		}
 	}
 	if len(parts) == 0 {

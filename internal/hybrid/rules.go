@@ -86,6 +86,12 @@ type Step struct {
 	// pin stays on this step, so the conversation's next turn asks this
 	// step's model first again.
 	OnBusy string
+	// MaxInputChars caps the input a gate or chat step sends: a longer one
+	// keeps its first quarter and last three quarters of the cap, with a
+	// marker naming what was left out, so a decision model with a fixed
+	// batch still sees the ask (usually at an end) of a long pasted turn.
+	// 0 sends it whole.
+	MaxInputChars int
 }
 
 // IsCall reports whether the step reaches a model.
@@ -157,24 +163,25 @@ type Sticky struct {
 const DefaultStickyTTL = time.Hour
 
 type rawStep struct {
-	Name        string
-	Model       string
-	SystemOne   bool
-	Question    string
-	Criteria    map[string]string
-	Prompt      string
-	Temperature *float64
-	JSONOutput  bool `yaml:"json_output"`
-	Threshold   *float64
-	When        string
-	Timeout     string
-	OnTimeout   string `yaml:"on_timeout"`
-	OnError     string `yaml:"on_error"`
-	Answer      string
-	Passthrough bool
-	StripWords  []string `yaml:"strip_words"`
-	Wait        string
-	OnBusy      string `yaml:"on_busy"`
+	Name          string
+	Model         string
+	SystemOne     bool
+	Question      string
+	Criteria      map[string]string
+	Prompt        string
+	Temperature   *float64
+	JSONOutput    bool `yaml:"json_output"`
+	Threshold     *float64
+	When          string
+	Timeout       string
+	OnTimeout     string `yaml:"on_timeout"`
+	OnError       string `yaml:"on_error"`
+	Answer        string
+	Passthrough   bool
+	StripWords    []string `yaml:"strip_words"`
+	Wait          string
+	OnBusy        string `yaml:"on_busy"`
+	MaxInputChars int    `yaml:"max_input_chars"`
 }
 
 // Parse decodes a rules document strictly and validates it. Self is the
@@ -198,7 +205,7 @@ func Parse(raw []byte, self string) (*Rules, error) {
 			JSONOutput: rs.JSONOutput, When: rs.When,
 			OnTimeout: rs.OnTimeout, OnError: rs.OnError, Answer: rs.Answer,
 			Passthrough: rs.Passthrough, StripWords: rs.StripWords,
-			OnBusy: rs.OnBusy,
+			OnBusy: rs.OnBusy, MaxInputChars: rs.MaxInputChars,
 		}
 		if rs.Temperature != nil {
 			s.Temperature = *rs.Temperature
@@ -310,6 +317,15 @@ func (r *Rules) Validate(self string) error {
 			if s.Timeout < 0 {
 				return fmt.Errorf("%s.timeout must be >= 0", p)
 			}
+		}
+		if s.MaxInputChars < 0 {
+			return fmt.Errorf("%s.max_input_chars must be >= 0", p)
+		}
+		if s.MaxInputChars > 0 && (s.Passthrough || !s.IsCall()) {
+			return fmt.Errorf("%s.max_input_chars applies only to a gate or chat step (a passthrough step sends the client's request as it is)", p)
+		}
+		if s.MaxInputChars > 0 && s.MaxInputChars < 200 {
+			return fmt.Errorf("%s.max_input_chars %d is below 200, too little to judge by", p, s.MaxInputChars)
 		}
 		if s.Wait < 0 {
 			return fmt.Errorf("%s.wait must be >= 0", p)
