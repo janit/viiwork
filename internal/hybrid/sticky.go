@@ -88,7 +88,7 @@ func (st *Sticky) Repin(input string) bool {
 	if err != nil {
 		return false
 	}
-	ok, err := wt.render(templateData{Input: input, Steps: map[string]map[string]any{}})
+	ok, err := wt.render(templateData{Input: input, First: input, Steps: map[string]map[string]any{}})
 	return err == nil && ok
 }
 

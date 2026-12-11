@@ -185,6 +185,16 @@ func TestParseErrors(t *testing.T) {
 			want: "availability.fail_after must be >= 0",
 		},
 		{
+			name: "input on a passthrough step",
+			body: "steps:\n  - name: a\n    model: m\n    passthrough: true\n    input: '{{ .First }}'\n",
+			want: "steps[0].input applies only to a gate or chat step",
+		},
+		{
+			name: "input template that does not parse",
+			body: "steps:\n  - name: a\n    model: m\n    prompt: p\n    input: '{{ .First '\n",
+			want: "steps[0].input:",
+		},
+		{
 			name: "max_input_chars on a passthrough step",
 			body: "steps:\n  - name: a\n    model: m\n    passthrough: true\n    max_input_chars: 1000\n",
 			want: "steps[0].max_input_chars applies only to a gate or chat step",

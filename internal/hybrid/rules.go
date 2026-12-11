@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"text/template"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -92,6 +93,13 @@ type Step struct {
 	// batch still sees the ask (usually at an end) of a long pasted turn.
 	// 0 sends it whole.
 	MaxInputChars int
+	// Input, when set, is a template rendered with the run's data whose
+	// result the step sends in place of the last user message: '{{ .First }}'
+	// grades a conversation by the message that opened it, so a re-grade
+	// (after a pin expired or the backend restarted) does not judge a turn
+	// that is only a tool's result. A gate or chat step only; max_input_chars
+	// applies to the rendered text.
+	Input string
 }
 
 // IsCall reports whether the step reaches a model.
@@ -182,6 +190,7 @@ type rawStep struct {
 	Wait          string
 	OnBusy        string `yaml:"on_busy"`
 	MaxInputChars int    `yaml:"max_input_chars"`
+	Input         string
 }
 
 // Parse decodes a rules document strictly and validates it. Self is the
@@ -205,7 +214,7 @@ func Parse(raw []byte, self string) (*Rules, error) {
 			JSONOutput: rs.JSONOutput, When: rs.When,
 			OnTimeout: rs.OnTimeout, OnError: rs.OnError, Answer: rs.Answer,
 			Passthrough: rs.Passthrough, StripWords: rs.StripWords,
-			OnBusy: rs.OnBusy, MaxInputChars: rs.MaxInputChars,
+			OnBusy: rs.OnBusy, MaxInputChars: rs.MaxInputChars, Input: rs.Input,
 		}
 		if rs.Temperature != nil {
 			s.Temperature = *rs.Temperature
@@ -316,6 +325,14 @@ func (r *Rules) Validate(self string) error {
 			}
 			if s.Timeout < 0 {
 				return fmt.Errorf("%s.timeout must be >= 0", p)
+			}
+		}
+		if s.Input != "" {
+			if s.Passthrough || !s.IsCall() {
+				return fmt.Errorf("%s.input applies only to a gate or chat step (a passthrough step sends the client's request as it is)", p)
+			}
+			if _, err := template.New("input").Funcs(templateFuncs).Parse(s.Input); err != nil {
+				return fmt.Errorf("%s.input: %w", p, err)
 			}
 		}
 		if s.MaxInputChars < 0 {

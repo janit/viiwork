@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.18.3
+
+- **A hybrid gate can grade the message that opened the conversation**
+  (`input: '{{ .First }}'`, `docs/hybrid.md`). A step's `input` is a template
+  rendered in place of the last user message, and `.First` is the
+  conversation's first user message. Without it, a re-grade after a pin
+  expired or the backend restarted judged whatever came last, which in a
+  coding agent's session is usually a tool's result, and moved a session to
+  the easy tier. routing-coder grades both gates this way.
+
 ## v2.18.2
 
 - **A hybrid gate can cap its input** (`max_input_chars`, `docs/hybrid.md`).

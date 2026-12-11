@@ -154,6 +154,18 @@ func TestLastUserContentParts(t *testing.T) {
 	}
 }
 
+func TestFirstUserContent(t *testing.T) {
+	got := firstUserContent([]byte(`{"messages":[{"role":"system","content":"s"},
+		{"role":"user","content":[{"type":"text","text":"the task"}]},
+		{"role":"assistant","content":"x"},{"role":"user","content":"later"}]}`))
+	if got != "the task" {
+		t.Fatalf("got %q", got)
+	}
+	if got := firstUserContent([]byte(`{"messages":[{"role":"system","content":"s"}]}`)); got != "" {
+		t.Fatalf("no user message: got %q", got)
+	}
+}
+
 func TestStripWordsStringContent(t *testing.T) {
 	node := &passNode{reply: `{"choices":[{"message":{"content":"ok"}}]}`}
 	srv := newPassBackend(t, node)

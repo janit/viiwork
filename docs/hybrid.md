@@ -73,6 +73,7 @@ steps:
 | `answer` | answer steps | the terminal reply template |
 | `passthrough` | chat call steps | `true` → the step ends the run by forwarding the **client's whole request** (messages, system prompt, tools, `stream`, every parameter) to `model` with only the model name changed, and relaying the reply as that model wrote it. Takes no `prompt`, `temperature`, `json_output`, `on_timeout` or `on_error`; `timeout` applies only when set |
 | `strip_words` | passthrough steps | words removed from the text of every user message before the forward (routing keywords the model should not see) |
+| `input` | gate and chat steps | a template whose result the step sends in place of the last user message; `'{{ .First }}'` is the conversation's first user message, so a re-grade (after a pin expired or the backend restarted) judges the task that opened the conversation, not a turn that is only a tool's result. `max_input_chars` applies to the result. Default: the last user message |
 | `max_input_chars` | gate and chat steps | caps the input the step sends; a longer one keeps its first quarter and last three quarters of the cap with a marker naming how much was left out, so a decision model with a fixed batch still sees the ask at either end of a long pasted turn. Characters, not tokens: code runs about 3 characters a token, dense data about 1. Default 0: whole. At least 200 |
 | `wait` | passthrough steps | duration; while the model refuses as busy (429/503 before the first byte) the step keeps asking until `wait` has passed. Default 0: ask once |
 | `on_busy` | passthrough steps | name of a later passthrough step that takes this one request when the model is still busy after `wait`; the sticky pin stays on this step |
@@ -81,6 +82,8 @@ steps:
 
 - `{{ .Input }}` — the request's last user content: a string, or the text
   parts of an array of parts joined by newlines.
+- `{{ .First }}` — the same for the conversation's first user message (the
+  one that opened it); on a one-message request it equals `.Input`.
 - Functions beyond text/template's built-ins: `contains`, `hasPrefix`,
   `hasSuffix` (the `strings` functions), `lower`, `trim`, `firstWord` and
   `lastWord` (the input's first and last whitespace-separated words: a

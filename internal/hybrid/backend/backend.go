@@ -278,8 +278,10 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 		return
 	}
 
-	// The input is the request's last user content.
+	// The input is the request's last user content; first is the one that
+	// opened the conversation, for a step whose input reads .First.
 	input := lastUserContent(req.Body)
+	first := firstUserContent(req.Body)
 	stream := wantsStream(req.Body)
 	conv := hybrid.ConversationKey(r.Header, req.Body)
 
@@ -321,7 +323,7 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 			}
 		}
 		sink := sseSink(w, fl)
-		res, err := hybrid.Run(r.Context(), s.rules, s.caller, s.cfg.Name, input,
+		res, err := hybrid.Run(r.Context(), s.rules, s.caller, s.cfg.Name, input, hybrid.WithFirst(first),
 			hybrid.WithStreamStep(lastChatStep(s.rules), func(chunk []byte) { begin(); sink(chunk) }))
 		if err != nil {
 			if !started {
@@ -355,7 +357,7 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 		sseDone(w, fl)
 		return
 	}
-	res, err := hybrid.Run(r.Context(), s.rules, s.caller, s.cfg.Name, input)
+	res, err := hybrid.Run(r.Context(), s.rules, s.caller, s.cfg.Name, input, hybrid.WithFirst(first))
 	if err != nil {
 		s.writeRunError(w, err)
 		return
@@ -570,6 +572,25 @@ func (s *Server) gateSummary(res hybrid.Result) string {
 // program's {{ .Input }}. Content is a string or an array of parts (OpenAI's
 // multimodal shape, and what the Messages dialect's translation produces);
 // the text parts are joined and every other part is ignored.
+// firstUserContent is the text of the request's first user message.
+func firstUserContent(body []byte) string {
+	var doc struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	for _, m := range doc.Messages {
+		if m.Role == "user" {
+			return contentText(m.Content)
+		}
+	}
+	return ""
+}
+
 func lastUserContent(body []byte) string {
 	var doc struct {
 		Messages []struct {

@@ -109,7 +109,11 @@ func Run(ctx context.Context, rules *Rules, caller Caller, self, input string, o
 			return Result{}, fmt.Errorf("step %q: model %q is the hybrid model itself: a step may not call the program that runs it", s.Name, self)
 		}
 	}
-	data := templateData{Input: input, Steps: map[string]map[string]any{}}
+	first := cfg.first
+	if first == "" {
+		first = input
+	}
+	data := templateData{Input: input, First: first, Steps: map[string]map[string]any{}}
 	res := Result{Steps: data.Steps}
 
 	// The walk: i is the next step, jump overrides it. lastCall is the most
@@ -189,6 +193,7 @@ func Run(ctx context.Context, rules *Rules, caller Caller, self, input string, o
 // stream:true request — the client sees the generating model's chunks as
 // they arrive).
 type runConfig struct {
+	first      string
 	streamStep string
 	sink       func(chunk []byte)
 }
@@ -199,6 +204,12 @@ type RunOption func(*runConfig)
 // WithStreamStep names the step whose reply streams through sink: the
 // backend sets it to the last chat call step when the client asked for
 // stream:true, and passes a sink that writes SSE chunks to the client.
+// WithFirst gives the run the conversation's first user message, which
+// templates read as .First.
+func WithFirst(first string) RunOption {
+	return func(c *runConfig) { c.first = first }
+}
+
 func WithStreamStep(step string, sink func(chunk []byte)) RunOption {
 	return func(c *runConfig) { c.streamStep, c.sink = step, sink }
 }
@@ -222,8 +233,20 @@ func callStep(ctx context.Context, caller Caller, s *Step, data templateData, cf
 		}
 		prompt = sb.String()
 	}
+	input := data.Input
+	if s.Input != "" {
+		tmpl, err := template.New("input").Funcs(templateFuncs).Parse(s.Input)
+		if err != nil {
+			return StepResult{}, fmt.Errorf("step %q: input: %w", s.Name, err)
+		}
+		var sb strings.Builder
+		if err := tmpl.Execute(&sb, data); err != nil {
+			return StepResult{}, fmt.Errorf("step %q: input: %w", s.Name, err)
+		}
+		input = sb.String()
+	}
 	req := CallRequest{
-		SystemOne: s.SystemOne, Model: s.Model, Input: clipInput(data.Input, s.MaxInputChars),
+		SystemOne: s.SystemOne, Model: s.Model, Input: clipInput(input, s.MaxInputChars),
 		Question: s.Question, Criteria: s.Criteria, Prompt: prompt,
 		Temperature: s.Temperature,
 	}
@@ -257,6 +280,9 @@ func callStep(ctx context.Context, caller Caller, s *Step, data templateData, cf
 
 type templateData struct {
 	Input string
+	// First is the conversation's first user message (the last one when the
+	// caller does not say, as on a single-message request).
+	First string
 	Steps map[string]map[string]any
 }
 
