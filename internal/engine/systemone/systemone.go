@@ -34,7 +34,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -81,7 +80,7 @@ func New() *Engine {
 			MaxIdleConns:    100,
 			IdleConnTimeout: 30 * time.Second,
 		}},
-		nproc:     runtime.NumCPU,
+		nproc:     hostinfo.PhysicalCPUs,
 		totalRAM:  hostinfo.TotalRAMBytes,
 		modelSize: modelTotalSize,
 		help:      cachedHelp,
@@ -223,7 +222,8 @@ func hasAnyArg(args []string, flags ...string) bool {
 }
 
 // autoThreads is the llamacpp engine's fair share: a model's backends divide
-// the CPUs, so ten backends do not each take half the machine.
+// the physical cores (hostinfo.PhysicalCPUs), so ten backends do not each
+// take half the machine.
 func autoThreads(nproc, backends int) int {
 	t := nproc / max(backends, 1)
 	return max(t, 1)

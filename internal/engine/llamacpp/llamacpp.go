@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,7 +46,7 @@ func New() *Engine {
 			MaxIdleConns:    100,
 			IdleConnTimeout: 30 * time.Second,
 		}},
-		nproc:     runtime.NumCPU,
+		nproc:     hostinfo.PhysicalCPUs,
 		totalRAM:  hostinfo.TotalRAMBytes,
 		modelSize: modelTotalSize,
 		help:      cachedHelp,

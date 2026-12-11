@@ -8,7 +8,8 @@ import (
 )
 
 // autoThreads is the --threads a backend gets when the operator set none:
-// a fair share of the CPUs across the model's backends, at least 1.
+// a fair share of the CPUs across the model's backends, at least 1. nproc is
+// physical cores (hostinfo.PhysicalCPUs), not hardware threads.
 //
 // Without it every llama-server defaults to half the cores. v1 field report:
 // 10 backends on an 8-thread EPYC 3151 ran ~90 threads, and the backends

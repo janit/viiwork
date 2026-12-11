@@ -122,7 +122,7 @@ models:
     #   binary: llama-server # must be llama.cpp >= b12973, the first build
     #                        # with /v1/systemone; the node refuses to stage
     #                        # an older one
-    #   threads: 0           # 0 = auto (cores / backends)
+    #   threads: 0           # 0 = auto (physical cores / backends)
     #   mmproj: /models/mmproj-clef.f16.gguf   # only if the questions carry images
 ```
 

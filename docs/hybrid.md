@@ -71,8 +71,10 @@ steps:
 | `timeout` | call steps | duration; default 60s |
 | `on_timeout`, `on_error` | call steps | name of a later step to jump to; default abort |
 | `answer` | answer steps | the terminal reply template |
-| `passthrough` | chat call steps | `true` → the step ends the run by forwarding the **client's whole request** (messages, system prompt, tools, `stream`, every parameter) to `model` with only the model name changed, and relaying the reply as that model wrote it. Takes no `prompt`, `temperature`, `json_output` or `on_*`; `timeout` applies only when set |
+| `passthrough` | chat call steps | `true` → the step ends the run by forwarding the **client's whole request** (messages, system prompt, tools, `stream`, every parameter) to `model` with only the model name changed, and relaying the reply as that model wrote it. Takes no `prompt`, `temperature`, `json_output`, `on_timeout` or `on_error`; `timeout` applies only when set |
 | `strip_words` | passthrough steps | words removed from the text of every user message before the forward (routing keywords the model should not see) |
+| `wait` | passthrough steps | duration; while the model refuses as busy (429/503 before the first byte) the step keeps asking until `wait` has passed. Default 0: ask once |
+| `on_busy` | passthrough steps | name of a later passthrough step that takes this one request when the model is still busy after `wait`; the sticky pin stays on this step |
 
 ### Template data
 
@@ -93,11 +95,12 @@ steps:
 The rules file is validated when the node loads the config and again when a
 backend launches. Errors name the YAML path
 (`manager.yaml: steps[1].when: ...`). The rules: unique step names; `when`
-parses; `on_timeout`/`on_error` name a later step; a call step needs `model`,
-an answer step needs `answer`, never both; a systemone step needs
-`question` and `criteria`; a step may not name the hybrid model itself; and
-the program must have at least one terminal path (an `answer:` step, or a
-call step that cannot be skipped).
+parses; `on_timeout`/`on_error` name a later step, and `on_busy` a later
+passthrough step (`wait` and `on_busy` only on a passthrough step); a call
+step needs `model`, an answer step needs `answer`, never both; a systemone
+step needs `question` and `criteria`; a step may not name the hybrid model
+itself; and the program must have at least one terminal path (an `answer:`
+step, or a call step that cannot be skipped).
 
 ## Behaviour
 
@@ -180,6 +183,50 @@ models: a re-pin to another model reads the whole prompt once.
 
 A passthrough step cannot follow a chat step that streamed: the client has
 already received one model's reply.
+
+**Waiting for a busy model** (`wait`, `on_busy`). A model that is served but
+full is not a fallback case for the alias table, and without `wait` a busy
+model's refusal reaches the client after the node's queue budget
+(`routing.queue_timeout`, twice: once for the forward, once for the node's
+retry of the hybrid). With `wait` the step keeps asking until the model takes
+the request; each ask queues in the node for its queue budget, with a pause
+of the refusal's `Retry-After` (one to five seconds) between asks. A forward
+the node has admitted is never cut by `wait`. When `wait` runs out,
+`on_busy` names the step that takes this one turn; the conversation stays
+pinned to the waiting step, so its next turn asks the same model first.
+
+```yaml
+  - name: route-hard
+    model: routing-coder-hard
+    passthrough: true
+    wait: 5m                      # a hard question waits for the big model
+    on_busy: route-medium         # still busy after 5m: this turn goes to medium
+```
+
+**Failing loudly** (`availability:`, top level). An alias falls back while
+its target is unserved, and a gate's `on_error` sends requests on without
+it, and neither tells the client. With `fail_after` set, the backend polls
+the node's `/v1/fleet/capacity` and `/v1/aliases` every 15 seconds and
+remembers since when each model a step calls has had no fresh host with a
+slot (an alias by its own target, not its fallbacks). Once a model has been
+unavailable that long, a request that needs it gets a **500**, error code
+`model_unavailable`, naming the step and the model, instead of the fallback:
+a passthrough step's model before the forward (including an `on_busy`
+target), and a call step that failed during the run. A request whose route
+does not touch the model is served as before, and the first poll that sees
+the model again ends the refusals. A node view that cannot be read changes
+nothing: "cannot say" is not "unavailable".
+
+```yaml
+availability:
+  fail_after: 15m
+```
+
+Every routing decision is one line in the node's log under the backend's
+id: the conversation (a short hash of its key), the step and model, and why
+(`pinned`, the gates' verdicts, or `no gate asked` when a keyword or a
+`when` chose), plus a line when a step waits, hands a turn to `on_busy`, is
+refused, or when a model becomes unavailable or is served again.
 
 ## What it is not
 

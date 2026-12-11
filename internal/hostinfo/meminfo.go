@@ -1,6 +1,6 @@
 // Package hostinfo owns the host facts viiwork reads from the operating
-// system: total RAM, used RAM, and (in mesh, which cannot import internal/)
-// the default route.
+// system: total RAM, used RAM, physical CPU cores, and (in mesh, which cannot
+// import internal/) the default route.
 //
 // The parsing lives in this file, untagged, and is tested on Linux against
 // captured macOS output. Only the thin readers that open a file or exec a tool

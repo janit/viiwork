@@ -1,9 +1,11 @@
 package hybrid
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 const managerRules = `
@@ -142,6 +144,50 @@ func TestParseErrors(t *testing.T) {
 			name: "threshold out of range",
 			body: "steps:\n  - name: a\n    model: m\n    prompt: p\n    threshold: 1.5\n",
 			want: "steps[0].threshold",
+		}, {
+			name: "wait on a chat step",
+			body: "steps:\n  - name: a\n    model: m\n    prompt: p\n    wait: 1m\n",
+			want: "steps[0]: wait and on_busy apply only to a passthrough step",
+		},
+		{
+			name: "bad wait",
+			body: fmt.Sprintf("steps:\n  - name: a\n    model: m\n    passthrough: true\n%s  - name: b\n    model: n\n    passthrough: true\n", "    wait: soon\n"),
+			want: "steps[0].wait",
+		},
+		{
+			name: "negative wait",
+			body: fmt.Sprintf("steps:\n  - name: a\n    model: m\n    passthrough: true\n%s  - name: b\n    model: n\n    passthrough: true\n", "    wait: -1m\n"),
+			want: "steps[0].wait must be >= 0",
+		},
+		{
+			name: "on_busy to nowhere",
+			body: fmt.Sprintf("steps:\n  - name: a\n    model: m\n    passthrough: true\n%s  - name: b\n    model: n\n    passthrough: true\n", "    on_busy: c\n"),
+			want: "steps[0].on_busy \"c\" names no step",
+		},
+		{
+			name: "on_busy backwards",
+			body: "steps:\n  - name: a\n    model: m\n    passthrough: true\n  - name: b\n    model: n\n    passthrough: true\n    on_busy: a\n",
+			want: "steps[1].on_busy \"a\" must name a later step",
+		},
+		{
+			name: "on_busy to a chat step",
+			body: "steps:\n  - name: a\n    model: m\n    passthrough: true\n    on_busy: b\n  - name: b\n    model: n\n    prompt: p\n",
+			want: "must name a passthrough step",
+		},
+		{
+			name: "bad fail_after",
+			body: "availability:\n  fail_after: later\nsteps:\n  - name: a\n    model: m\n    prompt: p\n",
+			want: "availability.fail_after",
+		},
+		{
+			name: "negative fail_after",
+			body: "availability:\n  fail_after: -5m\nsteps:\n  - name: a\n    model: m\n    prompt: p\n",
+			want: "availability.fail_after must be >= 0",
+		},
+		{
+			name: "unknown availability key",
+			body: "availability:\n  after: 5m\nsteps:\n  - name: a\n    model: m\n    prompt: p\n",
+			want: "after",
 		},
 	}
 	for _, tc := range tests {
@@ -184,4 +230,26 @@ func TestLoadRealFile(t *testing.T) {
 
 func writeFile(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+func TestParseWaitOnBusyFailAfter(t *testing.T) {
+	r, err := Parse([]byte(`
+availability:
+  fail_after: 15m
+steps:
+  - name: hard
+    model: big
+    passthrough: true
+    wait: 5m
+    on_busy: medium
+  - name: medium
+    model: mid
+    passthrough: true
+`), "hybrid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.FailAfter != 15*time.Minute || r.Steps[0].Wait != 5*time.Minute || r.Steps[0].OnBusy != "medium" {
+		t.Errorf("got fail_after %v, wait %v, on_busy %q", r.FailAfter, r.Steps[0].Wait, r.Steps[0].OnBusy)
+	}
 }

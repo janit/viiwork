@@ -507,8 +507,9 @@ Three things `enginetest` enforces and the fleet depends on:
 
 `s.Backends` is how many backends the whole model runs on this node, for
 host-level tuning that divides a shared resource between them: llama.cpp's
-automatic `--threads` is a fair share of the CPUs across a model's backends, and
-without it ten backends each take half the machine.
+automatic `--threads` is a fair share of the physical cores across a model's
+backends (hardware threads beyond one per core only slow a memory-bound engine
+down), and without it ten backends each take half the machine.
 
 `s.Context` is **per slot**. Translate it to whatever your engine wants —
 llama.cpp gets `--ctx-size s.Context*s.Parallel`, an engine with a per-sequence

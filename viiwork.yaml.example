@@ -203,7 +203,7 @@ models:
   #   systemone:
   #     binary: llama-server   # llama.cpp >= b12973 (first /v1/systemone);
   #                            # the node refuses to stage an older build
-  #     # threads: 0           # 0 = auto (cores / backends)
+  #     # threads: 0           # 0 = auto (physical cores / backends)
   #     # mmproj: /models/mmproj-clef.f16.gguf   # only for questions that carry images
 
   # A hybrid (docs/hybrid.md): a fake model in the spirit of an alias being a

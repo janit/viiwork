@@ -325,7 +325,7 @@ models:
   upstream's ready-made image) lay Strata out differently, and the model's block and
   the JSON must name what is in the image they run on:
 
-  | | `viiwork-strata` (gfx906, Strata 0.2.28) | `viiwork-strata-cuda` (Strata 0.2.28) |
+  | | `viiwork-strata` (gfx906, Strata 0.2.29) | `viiwork-strata-cuda` (Strata 0.2.29) |
   |---|---|---|
   | `strata.dir` | `/opt/strata/terminal` | `/opt/strata/terminal` |
   | `strata.python` | `python3` (default) | `/opt/strata/terminal/python/bin/python3` |
@@ -335,7 +335,7 @@ models:
   | expert profile | `/opt/strata/terminal/data/expert-profile.bin` | `/opt/strata/terminal/data/expert-profile.bin` |
 
   The engine directory is named for the engine package's version (0.1.73 in
-  Strata 0.2.28; the kv_share fork's `v0.2.28-kvx4` build is 0.1.75.0). With another image's
+  Strata 0.2.28 and 0.2.29; the kv_share fork's `v0.2.29-kvx5` build is 0.1.77). With another image's
   paths the backend dies at launch. The gfx906 image's `dir`, `cwd` and
   profile were under `/opt/strata` up to Strata 0.2.15 (viiwork v2.13.0 and
   earlier), before upstream moved the server into `terminal/`. The CUDA
@@ -483,7 +483,7 @@ that host is full, the turn spills to the next one and pays a cold prefill:
 
 Requirements: a janit/Strata kv-export build, which nothing checks, so on
 another build no session is shared and nothing says so (upstream Strata plus the session save, import and delta endpoints, which
-upstream lacks; `v0.2.28-kvx4` on Strata 0.2.28 is current, and `v0.2.6-kvx2`
+upstream lacks; `v0.2.29-kvx5` on Strata 0.2.29 is current (`v0.2.28-kvx4` before it), and `v0.2.6-kvx2`
 the oldest that lets the node re-import an evicted copy reliably). Refused at start when
 unmet: `"slot_save_path"` in the JSON at a path the
 node reads and writes (in the Docker image the node and the engine share the
@@ -495,22 +495,24 @@ tmpfs was slower (1.12 s against 0.68 s). Members of a group must load the
 same model files with the same JSON: Strata checks both fingerprints and
 refuses anything else on import.
 
-**Qwen4-35B-A3B shares sessions from `v0.2.28-kvx4`.** Its engine is a shape
+**Qwen4-35B-A3B shares sessions from `v0.2.28-kvx4`** (`v0.2.29-kvx5` today). Its engine is a shape
 engine (`-DSTRATA_GEOMETRY=q4_lite`), which upstream ships only as the signed
 `strata-q4-lite` package, built from the unpatched tree: that package has no
 session endpoints, so a Qwen4 model on it shares nothing. The fork builds the
 patched tree a second time for the shape:
 
 ```sh
-./build.sh v0.2.28 --shape q4_lite --tag strata-cuda:v0.2.28-kvx4   # janit/Strata, branch kvx
+./build.sh v0.2.29 --shape q4_lite --tag strata-cuda:v0.2.29-kvx5   # janit/Strata, branch kvx
 ```
 
 and the image carries it beside the default engine, so the Qwen4 JSON names
-the image's own package rather than the feed's 0.1.74:
+the image's own package. At 0.2.29 the fork's package and the feed's are both
+named 0.1.77 (at 0.2.28 they were 0.1.75.0 and 0.1.74), so the path no longer
+tells them apart: the image does, and only the fork's image saves sessions.
 
 ```json
- "exe": "/opt/strata/components/shapes/q4_lite/engine/0.1.75.0-linux-x86_64-cuda-cuda13/strata",
- "lib_dirs": ["/opt/strata/components/shapes/q4_lite/engine/0.1.75.0-linux-x86_64-cuda-cuda13"],
+ "exe": "/opt/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13/strata",
+ "lib_dirs": ["/opt/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13"],
  "slot_save_path": "/k/sessions"
 ```
 
@@ -526,8 +528,8 @@ times that beside other prefills.
 
 **The fork's image has the 0.2 layout** of the CUDA image (the table under
 [Strata](#strata-one-moe-family-across-several-cards)), with its own engine package: the JSON's `"exe"` is
-`/opt/strata/components/engine/0.1.75.0-linux-x86_64-cuda-cuda13/strata` on
-`v0.2.28-kvx4` (`0.1.51` on `v0.2.6-kvx1` to `-kvx2`, `0.1.48.1` on the older `v0.2.3.1-kvx1`), and `"lib_dirs"`
+`/opt/strata/components/engine/0.1.77-linux-x86_64-cuda-cuda13/strata` on
+`v0.2.29-kvx5` (`0.1.75.0` on `v0.2.28-kvx4`, `0.1.51` on `v0.2.6-kvx1` to `-kvx2`, `0.1.48.1` on the older `v0.2.3.1-kvx1`), and `"lib_dirs"`
 names that same directory (its `libcublas`, `libcudart` and
 `libstrata_kq`). forge-white (one RTX 5090) has served this way since
 v2.11.0-beta1, and forge-black beside it since 2026-10-25.
@@ -668,11 +670,12 @@ server, `/opt/strata/terminal`, is the same for every model:
 
 | | `viiwork-strata` (gfx906) | `viiwork-strata-cuda` |
 |---|---|---|
-| JSON `"exe"` | `/opt/strata/build-906-q4/strata` | `/opt/strata/components/shapes/q4_lite/engine/0.1.74-linux-x86_64-cuda-cuda13/strata` |
+| JSON `"exe"` | `/opt/strata/build-906-q4/strata` | `/opt/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13/strata` |
 | JSON `"lib_dirs"` | `[]` | that engine directory |
 
-A host in a kv_share group runs the fork's image instead, whose q4_lite engine
-is `0.1.75.0` and saves sessions ([Sharing sessions between
+A CUDA host in a kv_share group runs the fork's image instead, whose q4_lite
+engine (`0.1.77` at 0.2.29) saves sessions; the gfx906 image applies the same
+patch since v2.18.1, so its `build-906-q4` engine saves sessions too ([Sharing sessions between
 hosts](#sharing-sessions-between-hosts-kv_share)).
 
 viiwork v2.14.0 built Niko1221/Strata#7774 into `/opt/strata-qwen4` for this;

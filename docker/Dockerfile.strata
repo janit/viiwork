@@ -5,7 +5,9 @@
 #
 # AMD's ROCm no longer ships gfx906 libraries, so the base is the community
 # image upstream itself documents (docs/AMD_HIP.md, "gfx906").
-# docker/strata/gfx906-<version>.patch carries what v0.2.28 needs to compile:
+# docker/strata/gfx906-<version>.patch carries what v0.2.29 needs to compile:
+# two more HIP aliases since v0.2.28 (cudaMemset2DAsync for src/core/session.cpp,
+# cudaDevAttrIntegrated for src/kernels/cuda/qsa_select.cu), and
 # four HIP aliases in strata_hip.h (cudaDeviceGetP2PAttribute,
 # cudaDevP2PAttrNativeAtomicSupported and cudaDeviceGetPCIBusId for
 # src/core/peer_experts.cpp, new after 0.2.18; cudaErrorInvalidValue for
@@ -53,8 +55,10 @@ RUN CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o /viiwork ./c
 
 # Stage 2: Strata, built for gfx906, and the runtime.
 FROM ${GFX906_ROCM_BASE}
-ARG STRATA_VERSION=v0.2.28
-ARG STRATA_COMMIT=e654c31512de7dce66cd767c210ffb28d8e26fb9
+ARG STRATA_VERSION=v0.2.29
+ARG STRATA_COMMIT=3f72fa282604d2405e00a73c928c5076bc0c0df0
+ARG STRATA_KVX_COMMIT=bdb37d50ec976ccc9d4708d09fd1f4b7fc20083a
+ARG STRATA_KVX_PATCH_SHA256=6e55dd4ea00d32413da15b029ae7b1784ae561e906a5123388f950d24012d0b8
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -68,7 +72,15 @@ RUN git clone --depth 1 --branch ${STRATA_VERSION} https://github.com/Niko1221/S
     && test "$(git -C /opt/strata rev-parse HEAD)" = "${STRATA_COMMIT}"
 COPY docker/strata/gfx906-${STRATA_VERSION}.patch /tmp/gfx906.patch
 WORKDIR /opt/strata
-RUN git apply /tmp/gfx906.patch \
+# kv-export, so a backend can save and import a session (kv_share): the
+# overlay's patch at a pinned commit, refused unless its sha256 matches. It
+# touches the engine's session code and the server; the gfx906 patch only
+# HIP aliases, so the two apply in either order.
+RUN curl -fsSL -o /tmp/kv-export.patch \
+        https://raw.githubusercontent.com/janit/Strata/${STRATA_KVX_COMMIT}/patches/kv-export.patch \
+    && echo "${STRATA_KVX_PATCH_SHA256}  /tmp/kv-export.patch" | sha256sum -c - \
+    && git apply /tmp/gfx906.patch \
+    && git apply /tmp/kv-export.patch \
     && pip3 install --no-cache-dir --break-system-packages -r terminal/requirements.txt
 
 # The engine as docs/AMD_HIP.md builds it, from engine/. What it still takes

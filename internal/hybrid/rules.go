@@ -29,6 +29,12 @@ type Rules struct {
 	// conversation's KV cache: later turns are forwarded there without
 	// running the program, until the entry idles out or Unless renders true.
 	Sticky *Sticky
+	// FailAfter, when set, is how long a model a step calls may be
+	// unavailable (no host serving it, an alias's own target included)
+	// before the requests that need it are refused with a 500 naming it,
+	// instead of going on through on_error jumps or an alias's fallback
+	// unnoticed. 0 never refuses.
+	FailAfter time.Duration
 }
 
 // Step is one entry of steps[]. A step is either a call step (Model set)
@@ -70,6 +76,16 @@ type Step struct {
 	// passthrough forward: routing keywords are for the router, and a model
 	// that sees one may answer about it instead of the question.
 	StripWords []string
+	// Wait is how long a passthrough step keeps asking while its model is
+	// busy: a refusal before the first byte (429/503: every slot full, the
+	// node's queue budget spent) is retried until Wait has passed. 0 asks
+	// once. A forward already answering is never cut by it.
+	Wait time.Duration
+	// OnBusy names a later passthrough step that takes the request when the
+	// model is still busy after Wait. Empty relays the refusal. The sticky
+	// pin stays on this step, so the conversation's next turn asks this
+	// step's model first again.
+	OnBusy string
 }
 
 // IsCall reports whether the step reaches a model.
@@ -113,8 +129,13 @@ func readRules(path string) ([]byte, error) {
 // loose (duration, optional number) stay strings or pointers so the error
 // can name the key the operator wrote.
 type rawRules struct {
-	Steps  []rawStep  `yaml:"steps"`
-	Sticky *rawSticky `yaml:"sticky"`
+	Steps        []rawStep        `yaml:"steps"`
+	Sticky       *rawSticky       `yaml:"sticky"`
+	Availability *rawAvailability `yaml:"availability"`
+}
+
+type rawAvailability struct {
+	FailAfter string `yaml:"fail_after"`
 }
 
 type rawSticky struct {
@@ -152,6 +173,8 @@ type rawStep struct {
 	Answer      string
 	Passthrough bool
 	StripWords  []string `yaml:"strip_words"`
+	Wait        string
+	OnBusy      string `yaml:"on_busy"`
 }
 
 // Parse decodes a rules document strictly and validates it. Self is the
@@ -175,6 +198,7 @@ func Parse(raw []byte, self string) (*Rules, error) {
 			JSONOutput: rs.JSONOutput, When: rs.When,
 			OnTimeout: rs.OnTimeout, OnError: rs.OnError, Answer: rs.Answer,
 			Passthrough: rs.Passthrough, StripWords: rs.StripWords,
+			OnBusy: rs.OnBusy,
 		}
 		if rs.Temperature != nil {
 			s.Temperature = *rs.Temperature
@@ -190,6 +214,13 @@ func Parse(raw []byte, self string) (*Rules, error) {
 			}
 			s.Timeout = d
 		}
+		if rs.Wait != "" {
+			d, err := time.ParseDuration(rs.Wait)
+			if err != nil {
+				return nil, fmt.Errorf("steps[%d].wait %q: %w", i, rs.Wait, err)
+			}
+			s.Wait = d
+		}
 		r.Steps[i] = s
 	}
 	if doc.Sticky != nil {
@@ -202,6 +233,13 @@ func Parse(raw []byte, self string) (*Rules, error) {
 			st.TTL = d
 		}
 		r.Sticky = st
+	}
+	if a := doc.Availability; a != nil && a.FailAfter != "" {
+		d, err := time.ParseDuration(a.FailAfter)
+		if err != nil {
+			return nil, fmt.Errorf("availability.fail_after %q: %w", a.FailAfter, err)
+		}
+		r.FailAfter = d
 	}
 	if err := r.Validate(self); err != nil {
 		return nil, err
@@ -273,6 +311,12 @@ func (r *Rules) Validate(self string) error {
 				return fmt.Errorf("%s.timeout must be >= 0", p)
 			}
 		}
+		if s.Wait < 0 {
+			return fmt.Errorf("%s.wait must be >= 0", p)
+		}
+		if (s.Wait > 0 || s.OnBusy != "") && !s.Passthrough {
+			return fmt.Errorf("%s: wait and on_busy apply only to a passthrough step (a gate or chat leg has timeout and on_timeout)", p)
+		}
 		if len(s.StripWords) > 0 && !s.Passthrough {
 			return fmt.Errorf("%s.strip_words: only a passthrough step forwards the client's messages", p)
 		}
@@ -305,6 +349,22 @@ func (r *Rules) Validate(self string) error {
 				return fmt.Errorf("%s.%s %q must name a later step (steps[%d] is not)", p, jump.key, jump.to, j)
 			}
 		}
+		// on_busy hands the client's request on, so its target must forward
+		// it too; later-only, like the jumps, so a chain of them ends.
+		if s.OnBusy != "" {
+			j, ok := seen[s.OnBusy]
+			switch {
+			case !ok:
+				return fmt.Errorf("%s.on_busy %q names no step", p, s.OnBusy)
+			case j <= i:
+				return fmt.Errorf("%s.on_busy %q must name a later step (steps[%d] is not)", p, s.OnBusy, j)
+			case !r.Steps[j].Passthrough:
+				return fmt.Errorf("%s.on_busy %q must name a passthrough step (it takes the client's whole request)", p, s.OnBusy)
+			}
+		}
+	}
+	if r.FailAfter < 0 {
+		return fmt.Errorf("availability.fail_after must be >= 0")
 	}
 	if st := r.Sticky; st != nil {
 		if st.TTL <= 0 {

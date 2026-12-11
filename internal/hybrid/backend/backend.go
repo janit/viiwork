@@ -13,12 +13,16 @@ package backend
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,6 +71,17 @@ type Server struct {
 	// pins is the sticky table, nil when the rules have no sticky block.
 	pins *hybrid.Pins
 
+	// logf writes one routing line to the backend's output, which the node
+	// prefixes with the backend's id in its own log. now and after are the
+	// busy wait's clock. All three are fixed in tests.
+	logf  func(format string, args ...any)
+	now   func() time.Time
+	after func(time.Duration) <-chan time.Time
+
+	// avail watches the models the rules call, nil when the rules set no
+	// availability.fail_after.
+	avail *availability
+
 	mu     sync.Mutex
 	server *http.Server
 	ln     net.Listener
@@ -102,13 +117,24 @@ func New(cfg Config) (*Server, error) {
 	if rules.Sticky != nil {
 		pins = hybrid.NewPins(rules.Sticky.TTL)
 	}
-	return &Server{
+	s := &Server{
 		pins:   pins,
 		cfg:    cfg,
 		rules:  rules,
 		caller: hybrid.NewHTTPCaller(cfg.API, nil),
 		slots:  make(chan struct{}, cfg.Parallel),
-	}, nil
+		logf:   log.New(os.Stderr, "", log.LstdFlags).Printf,
+		now:    time.Now,
+		after:  time.After,
+	}
+	if rules.FailAfter > 0 {
+		// Through the server's fields, so a test that swaps the clock or the
+		// log swaps the watcher's too.
+		s.avail = newAvailability(cfg.API, rules,
+			func() time.Time { return s.now() },
+			func(f string, a ...any) { s.logf(f, a...) })
+	}
+	return s, nil
 }
 
 // checkListen enforces the loopback-only bind: a backend on a routable
@@ -151,6 +177,9 @@ func (s *Server) Run(ctx context.Context) error {
 	s.server, s.ln, s.addr = srv, ln, ln.Addr().String()
 	s.mu.Unlock()
 
+	if s.avail != nil {
+		go s.avail.run(ctx)
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
 	select {
@@ -261,13 +290,15 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 	if s.pins != nil && conv != "" && !s.rules.Sticky.Repin(input) {
 		if name, ok := s.pins.Get(conv, time.Now()); ok {
 			if step := s.rules.StepByName(name); step != nil && step.Passthrough {
+				s.logf("conv %s -> %s (%s): pinned", convID(conv), step.Name, step.Model)
 				s.forward(w, r, step, req.Body, conv)
 				return
 			}
 		}
 	}
 	pin := func(res hybrid.Result) {
-		if s.pins != nil && conv != "" && res.Passthrough != nil {
+		s.logf("conv %s -> %s (%s): %s", convID(conv), res.Passthrough.Name, res.Passthrough.Model, s.gateSummary(res))
+		if s.pins != nil && conv != "" {
 			s.pins.Set(conv, res.Passthrough.Name, time.Now())
 		}
 	}
@@ -300,6 +331,9 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 			sseError(w, fl, err)
 			return
 		}
+		if !started && s.refuseFailedGates(w, res) {
+			return
+		}
 		if res.Passthrough != nil {
 			if started {
 				// Validation cannot see this (a when decides it): a streamed
@@ -326,6 +360,9 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 		s.writeRunError(w, err)
 		return
 	}
+	if s.refuseFailedGates(w, res) {
+		return
+	}
 	if res.Passthrough != nil {
 		pin(res)
 		s.forward(w, r, res.Passthrough, req.Body, conv)
@@ -337,22 +374,101 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 // forward is the passthrough step: the client's own request goes to the
 // step's model through the node's API and the reply is relayed as it comes
 // — status, content type, Retry-After and body, flushed per read so a
-// stream stays live. A refusal (429/503) reaches the client's node as this
-// backend's refusal, so the node's retry-before-the-first-byte path engages.
+// stream stays live. While the model is busy the step keeps asking for its
+// wait, then hands the request to its on_busy step; a refusal that is still
+// standing reaches the client's node as this backend's refusal, so the
+// node's retry-before-the-first-byte path engages.
 func (s *Server) forward(w http.ResponseWriter, r *http.Request, step *hybrid.Step, body []byte, conv string) {
-	ctx := r.Context()
-	if step.Timeout > 0 {
-		// Only an explicit timeout: a generation's length is the client's
-		// business, and the default call timeout would cut a long answer.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, step.Timeout)
+	for {
+		if s.refuseFailed(w, step, conv) {
+			return
+		}
+		ctx, cancel := r.Context(), context.CancelFunc(func() {})
+		if step.Timeout > 0 {
+			// Only an explicit timeout: a generation's length is the
+			// client's business, and the default call timeout would cut a
+			// long answer.
+			ctx, cancel = context.WithTimeout(ctx, step.Timeout)
+		}
+		resp, err := s.askWhileBusy(ctx, r, step, body, conv)
+		if err == nil && refused(resp.StatusCode) && step.OnBusy != "" && r.Context().Err() == nil {
+			next := s.rules.StepByName(step.OnBusy)
+			s.logf("conv %s: %s (%s) still busy after %s, %s (%s) takes this turn",
+				convID(conv), step.Name, step.Model, step.Wait, next.Name, next.Model)
+			resp.Body.Close()
+			cancel()
+			step = next
+			continue
+		}
 		defer cancel()
-	}
-	resp, err := s.caller.Forward(ctx, step.Model, body, r.Header, step.StripWords, conv)
-	if err != nil {
-		s.writeRunError(w, err)
+		if err != nil {
+			s.writeRunError(w, err)
+			return
+		}
+		if refused(resp.StatusCode) {
+			s.logf("conv %s: %s (%s) refused %d, answering the client with it", convID(conv), step.Name, step.Model, resp.StatusCode)
+		}
+		relay(w, resp)
 		return
 	}
+}
+
+// askWhileBusy forwards the request and, while the node refuses it as busy
+// before any byte, asks again until the step's wait has passed. The wait is
+// checked between asks only: a forward the node has admitted is never cut,
+// since its model may already be generating the answer.
+func (s *Server) askWhileBusy(ctx context.Context, r *http.Request, step *hybrid.Step, body []byte, conv string) (*http.Response, error) {
+	deadline := s.now().Add(step.Wait)
+	logged := false
+	for {
+		resp, err := s.caller.Forward(ctx, step.Model, body, r.Header, step.StripWords, conv)
+		if err != nil || !refused(resp.StatusCode) || step.Wait <= 0 {
+			return resp, err
+		}
+		left := deadline.Sub(s.now())
+		if left <= 0 {
+			return resp, nil
+		}
+		if !logged {
+			logged = true
+			s.logf("conv %s: %s (%s) busy (%d), waiting up to %s", convID(conv), step.Name, step.Model, resp.StatusCode, step.Wait)
+		}
+		delay := retryDelay(resp.Header.Get("Retry-After"))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		if delay > left {
+			delay = left
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-s.after(delay):
+		}
+	}
+}
+
+// refused is a status the node answers when every slot that could take the
+// request is full (429) or nothing could take it now (503): the busy case,
+// as opposed to an answer or a fault.
+func refused(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable
+}
+
+// retryDelay is the pause between asks: the refusal's Retry-After, held
+// between one and five seconds. The node's own queue does most of the
+// waiting (each ask queues for routing.queue_timeout before it is refused),
+// so the pause only keeps a refusal that comes back at once from spinning.
+func retryDelay(retryAfter string) time.Duration {
+	d := 2 * time.Second
+	if n, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil {
+		d = time.Duration(n) * time.Second
+	}
+	return min(max(d, time.Second), 5*time.Second)
+}
+
+// relay writes a forwarded response to the client: status, content type,
+// Retry-After and body, flushed per read so a stream stays live.
+func relay(w http.ResponseWriter, resp *http.Response) {
 	defer resp.Body.Close()
 	for _, k := range []string{"Content-Type", "Retry-After"} {
 		if v := resp.Header.Get(k); v != "" {
@@ -376,6 +492,69 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, step *hybrid.St
 			return
 		}
 	}
+}
+
+// refuseFailed answers 500 when the step's model has been unavailable for
+// the rules' fail_after: the request is refused, naming the model, rather
+// than served by whatever an alias falls back to.
+func (s *Server) refuseFailed(w http.ResponseWriter, step *hybrid.Step, conv string) bool {
+	why, failed := s.avail.failed(step.Model)
+	if !failed {
+		return false
+	}
+	msg := fmt.Sprintf("%s: step %s needs %s; refusing rather than falling back", s.cfg.Name, step.Name, why)
+	s.logf("conv %s: %s", convID(conv), msg)
+	httpjson.ErrorCode(w, http.StatusInternalServerError, errTypeServer, "model_unavailable", msg)
+	return true
+}
+
+// refuseFailedGates answers 500 when a call step of the run failed (it was
+// timed but left no result, so an on_error or on_timeout jump went on
+// without it) and its model has been unavailable for fail_after: a dead
+// gate would otherwise send every request down its error path unnoticed.
+func (s *Server) refuseFailedGates(w http.ResponseWriter, res hybrid.Result) bool {
+	if s.avail == nil {
+		return false
+	}
+	for _, t := range res.Timings {
+		if _, ok := res.Steps[t.Name]; ok {
+			continue
+		}
+		if step := s.rules.StepByName(t.Name); step != nil && s.refuseFailed(w, step, "") {
+			return true
+		}
+	}
+	return false
+}
+
+// convID is a conversation's name in the log: a short hash, so a client's
+// session header never lands in a log file, and "-" for a request with no
+// conversation.
+func convID(conv string) string {
+	if conv == "" {
+		return "-"
+	}
+	sum := sha256.Sum256([]byte(conv))
+	return hex.EncodeToString(sum[:4])
+}
+
+// gateSummary is why a run ended on its passthrough step: the verdict of
+// every systemone gate that ran, in rules order, or that none ran (a keyword
+// or a when chose the step without asking).
+func (s *Server) gateSummary(res hybrid.Result) string {
+	var parts []string
+	for _, st := range s.rules.Steps {
+		if !st.SystemOne {
+			continue
+		}
+		if r, ok := res.Steps[st.Name]; ok {
+			parts = append(parts, fmt.Sprintf("%s=%v", st.Name, r["verdict"]))
+		}
+	}
+	if len(parts) == 0 {
+		return "no gate asked"
+	}
+	return strings.Join(parts, " ")
 }
 
 // lastUserContent is the text of the request's last user message: the

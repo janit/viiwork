@@ -25,7 +25,7 @@
 # RTX A4000 at 262,144 context, two RTX 4090 and an RTX 5090.
 # nvidia-smi is injected by the container runtime, as in Dockerfile.vllm.
 
-ARG STRATA_CUDA_IMAGE=strata-cuda-base:0.2.28
+ARG STRATA_CUDA_IMAGE=ghcr.io/niko1221/strata:0.2.29-cuda13@sha256:a6a07436053436eda13ee8b6905b149ba6e466eb68a8a3180ee4f3238198cb8e
 
 # Qwen4-35B-A3B runs on the release's q4_lite shape engine (0.2.26+), which
 # build-strata-cuda-base.sh puts in the base beside the other shape engines:
