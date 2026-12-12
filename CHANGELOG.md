@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.19.0
+
+- **A hybrid gate can choose among labels** (`choices:`, `docs/hybrid.md`).
+  A systemone step with `choices` in place of `criteria` asks the decision
+  model one `choice` question, and templates read
+  `.Steps.<gate>.choice`, `probabilities` and `confidence`. routing-coder
+  can grade a task easy, medium or hard in one call of about a second
+  instead of asking "hard?" and then "easy?". Replayed over 76 Claude Code
+  openings, the choice sent read-only research subagents to easy, build
+  and pull-request steps to hard, and a bare "hello" to medium, which the
+  two yes/no gates had called easy. The routing line logs a choice as
+  `gate=hard(0.62)`.
+
 ## v2.18.3
 
 - **A hybrid gate can grade the message that opened the conversation**

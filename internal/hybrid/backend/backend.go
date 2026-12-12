@@ -550,6 +550,11 @@ func (s *Server) gateSummary(res hybrid.Result) string {
 			continue
 		}
 		if r, ok := res.Steps[st.Name]; ok {
+			if c, ok := r["choice"].(string); ok && c != "" {
+				p, _ := r["p"].(float64)
+				parts = append(parts, fmt.Sprintf("%s=%s(%.2f)", st.Name, c, p))
+				continue
+			}
 			parts = append(parts, fmt.Sprintf("%s=%v", st.Name, r["verdict"]))
 			continue
 		}

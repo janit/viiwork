@@ -63,6 +63,7 @@ steps:
 | `model` | call | a mesh model name (chat or decision). A step may not name the hybrid itself — the loop guard refuses it at load and at run |
 | `systemone` | call | `true` → `POST /v1/systemone` with `question`/`criteria`; the result is `{p, verdict}`. False or absent → `POST /v1/chat/completions` with `prompt` |
 | `question`, `criteria` | systemone steps | required together; `criteria` maps option labels to what each means |
+| `choices` | systemone steps | in place of `criteria`: a map of at least two labels (no whitespace) to what each means. The step asks one `choice` question and its result is `{choice, probabilities, confidence, p}`, `p` being the chosen label's probability; it has no `verdict` and takes no `threshold`. A label the model answers that was not offered is an error (`on_error` applies) |
 | `prompt` | chat steps | a Go `text/template` over `.Input` and `.Steps`, inline |
 | `temperature` | chat steps | passed through |
 | `json_output` | chat steps | parse the reply as JSON into the step result |
@@ -91,7 +92,10 @@ steps:
   summary request quoting that message mid-text does not have), and `has` (`{{ has .Steps "gate" }}`: whether a step produced a
   result — indexing an absent step gives nil, which no comparison accepts).
 - `{{ .Steps }}` — a map of step name → result: `{p, verdict}` for a
-  systemone step, `{text}` (plus `{json}` when `json_output` parsed) for a
+  systemone step, `{choice, probabilities, confidence, p}` for a `choices`
+  step (`{{ eq (index .Steps "gate" "choice") "hard" }}`, or a floor on the
+  pick: `{{ ge (index .Steps "gate" "probabilities" "easy") 0.55 }}`),
+  `{text}` (plus `{json}` when `json_output` parsed) for a
   chat step. A skipped or failed step is absent.
 
 ### Validation
@@ -102,7 +106,8 @@ backend launches. Errors name the YAML path
 parses; `on_timeout`/`on_error` name a later step, and `on_busy` a later
 passthrough step (`wait` and `on_busy` only on a passthrough step); a call
 step needs `model`, an answer step needs `answer`, never both; a systemone
-step needs `question` and `criteria`; a step may not name the hybrid model
+step needs `question` and either `criteria` or `choices` (at least two
+labels, each with a meaning; no `threshold`); a step may not name the hybrid model
 itself; and the program must have at least one terminal path (an `answer:`
 step, or a call step that cannot be skipped).
 

@@ -23,6 +23,7 @@ type availNode struct {
 	aliases  map[string]string // alias -> target
 	gateDown bool              // the gate's model refuses every judgement
 	readFail bool              // the fleet view cannot be read
+	choice   string            // the gate's pick for a choice question
 	chats    []string
 }
 
@@ -57,6 +58,17 @@ func (n *availNode) url(t *testing.T) string {
 		n.mu.Unlock()
 		if down {
 			http.Error(w, `{"error":{"message":"no such model"}}`, http.StatusNotFound)
+			return
+		}
+		var q struct {
+			Questions map[string]struct{ Type string } `json:"questions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		if q.Questions["q"].Type == "choice" {
+			n.mu.Lock()
+			pick := n.choice
+			n.mu.Unlock()
+			fmt.Fprintf(w, `{"answers":{"q":{"type":"choice","choice":%q,"probabilities":{%q:0.7},"confidence":0.5}}}`, pick, pick)
 			return
 		}
 		_, _ = io.WriteString(w, `{"answers":{"q":{"type":"noul","noul":0}}}`)
@@ -241,5 +253,32 @@ func TestRoutingLineSaysWhenAGateFailed(t *testing.T) {
 	}
 	if !logs.has("gate-hard=error") || logs.has("no gate asked") {
 		t.Errorf("a failed gate must be logged as gate-hard=error: %v", logs.lines)
+	}
+}
+
+func TestRoutingLineNamesTheChoice(t *testing.T) {
+	node := healthyNode()
+	node.choice = "hard"
+	rules := `
+steps:
+  - name: gate-effort
+    model: judge
+    systemone: true
+    question: "effort?"
+    choices: {easy: "e", medium: "m", hard: "h"}
+  - name: route-hard
+    model: coder-hard
+    passthrough: true
+    when: '{{ eq (index .Steps "gate-effort" "choice") "hard" }}'
+  - name: route-medium
+    model: coder-medium
+    passthrough: true
+`
+	srv, _, logs := newAvailBackend(t, node, rules)
+	if w := do(t, srv, busyReq("question", "")); w.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", w.Code)
+	}
+	if !logs.has("-> route-hard (coder-hard): gate-effort=hard(0.70)") {
+		t.Errorf("the routing line must name the choice and its probability: %v", logs.lines)
 	}
 }

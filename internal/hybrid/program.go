@@ -41,7 +41,9 @@ type StepTiming struct {
 }
 
 // StepResult is one step's contribution to .Steps. A systemone step carries
-// P and Verdict; a chat step carries Text, and JSON when json_output parsed.
+// P and Verdict, or for a choices step Choice, Probabilities, Confidence and
+// P (the chosen label's probability); a chat step carries Text, and JSON
+// when json_output parsed.
 //
 // The fields carry yaml tags so a template can index them as maps: the
 // frozen template shape is {{ index .Steps "gate" "p" }}, which needs the
@@ -51,11 +53,24 @@ type StepResult struct {
 	P       float64        `yaml:"p"`
 	Verdict bool           `yaml:"verdict"`
 	JSON    map[string]any `yaml:"json,omitempty"`
+	// Choice is the label a choices step picked; empty for any other step.
+	Choice        string             `yaml:"choice,omitempty"`
+	Probabilities map[string]float64 `yaml:"probabilities,omitempty"`
+	Confidence    float64            `yaml:"confidence,omitempty"`
 }
 
 // Map is the map view of a step result, the shape .Steps holds for the
 // templates.
 func (r StepResult) Map() map[string]any {
+	if r.Choice != "" {
+		// No verdict: a choice is not a yes/no, and a when that reads one
+		// gets nil, which no comparison accepts, rather than a false that
+		// would pass for an answer.
+		return map[string]any{
+			"text": r.Text, "p": r.P, "choice": r.Choice,
+			"probabilities": r.Probabilities, "confidence": r.Confidence,
+		}
+	}
 	m := map[string]any{"text": r.Text, "p": r.P, "verdict": r.Verdict}
 	if r.JSON != nil {
 		m["json"] = r.JSON
@@ -70,7 +85,10 @@ type CallRequest struct {
 	Input     string
 	Question  string
 	Criteria  map[string]string
-	Prompt    string
+	// Choices, when set, asks a choice question in place of Criteria's
+	// yes/no.
+	Choices map[string]string
+	Prompt  string
 	// Temperature is the chat step's, passed through.
 	Temperature float64
 }
@@ -79,6 +97,10 @@ type CallRequest struct {
 type CallResult struct {
 	Text string
 	P    float64
+	// Choice, Probabilities and Confidence answer a choice question.
+	Choice        string
+	Probabilities map[string]float64
+	Confidence    float64
 }
 
 // Caller is the seam between the program and the mesh: one method per leg,
@@ -247,7 +269,7 @@ func callStep(ctx context.Context, caller Caller, s *Step, data templateData, cf
 	}
 	req := CallRequest{
 		SystemOne: s.SystemOne, Model: s.Model, Input: clipInput(input, s.MaxInputChars),
-		Question: s.Question, Criteria: s.Criteria, Prompt: prompt,
+		Question: s.Question, Criteria: s.Criteria, Choices: s.Choices, Prompt: prompt,
 		Temperature: s.Temperature,
 	}
 	var (
@@ -261,6 +283,12 @@ func callStep(ctx context.Context, caller Caller, s *Step, data templateData, cf
 	}
 	if err != nil {
 		return StepResult{}, err
+	}
+	if s.SystemOne && len(s.Choices) > 0 {
+		return StepResult{
+			P: out.Probabilities[out.Choice], Choice: out.Choice,
+			Probabilities: out.Probabilities, Confidence: out.Confidence,
+		}, nil
 	}
 	if s.SystemOne {
 		threshold := s.Threshold

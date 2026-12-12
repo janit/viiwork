@@ -93,6 +93,9 @@ func (c *HTTPCaller) systemOne(ctx context.Context, req CallRequest) (CallResult
 	if err := json.Unmarshal([]byte(req.Input), &state); err != nil {
 		state = req.Input
 	}
+	if len(req.Choices) > 0 {
+		return c.choice(ctx, req, state)
+	}
 	body := map[string]any{
 		"model": req.Model,
 		"state": state,
@@ -118,6 +121,42 @@ func (c *HTTPCaller) systemOne(ctx context.Context, req CallRequest) (CallResult
 		return CallResult{}, fmt.Errorf("decision leg %s: no noul answer for the question", req.Model)
 	}
 	return CallResult{P: *a.Noul}, nil
+}
+
+// choice asks the decision leg one choice question: which of req.Choices'
+// labels fits. An answer naming a label that was not offered is an error, so
+// a template never routes on a word the rules do not know.
+func (c *HTTPCaller) choice(ctx context.Context, req CallRequest, state any) (CallResult, error) {
+	body := map[string]any{
+		"model": req.Model,
+		"state": state,
+		"questions": map[string]any{
+			"q": map[string]any{
+				"type":         "choice",
+				"instructions": req.Question,
+				"criteria":     req.Choices,
+			},
+		},
+	}
+	var out struct {
+		Answers map[string]struct {
+			Type          string             `json:"type"`
+			Choice        string             `json:"choice"`
+			Probabilities map[string]float64 `json:"probabilities"`
+			Confidence    float64            `json:"confidence"`
+		} `json:"answers"`
+	}
+	if err := c.post(ctx, "/v1/systemone", body, &out); err != nil {
+		return CallResult{}, err
+	}
+	a, ok := out.Answers["q"]
+	if !ok || a.Choice == "" {
+		return CallResult{}, fmt.Errorf("decision leg %s: no choice answer for the question", req.Model)
+	}
+	if _, offered := req.Choices[a.Choice]; !offered {
+		return CallResult{}, fmt.Errorf("decision leg %s: answered %q, which is not one of the choices", req.Model, a.Choice)
+	}
+	return CallResult{Choice: a.Choice, Probabilities: a.Probabilities, Confidence: a.Confidence}, nil
 }
 
 // Stream runs the chat leg as a streaming request, tees every content chunk

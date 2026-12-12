@@ -50,6 +50,11 @@ type Step struct {
 	// Question and Criteria are the decision leg's typed question.
 	Question string
 	Criteria map[string]string
+	// Choices, set in place of Criteria, makes the decision a choice among
+	// its labels (each mapped to what it means): one call picks one, and
+	// the result is {choice, probabilities, confidence, p}, p being the
+	// chosen label's probability. Threshold does not apply.
+	Choices map[string]string
 	// Prompt is the chat leg's prompt template, over .Input and .Steps.
 	Prompt string
 	// Temperature is passed through on the chat leg.
@@ -176,6 +181,7 @@ type rawStep struct {
 	SystemOne     bool
 	Question      string
 	Criteria      map[string]string
+	Choices       map[string]string
 	Prompt        string
 	Temperature   *float64
 	JSONOutput    bool `yaml:"json_output"`
@@ -210,7 +216,7 @@ func Parse(raw []byte, self string) (*Rules, error) {
 	for i, rs := range doc.Steps {
 		s := Step{
 			Name: rs.Name, Model: rs.Model, SystemOne: rs.SystemOne,
-			Question: rs.Question, Criteria: rs.Criteria, Prompt: rs.Prompt,
+			Question: rs.Question, Criteria: rs.Criteria, Choices: rs.Choices, Prompt: rs.Prompt,
 			JSONOutput: rs.JSONOutput, When: rs.When,
 			OnTimeout: rs.OnTimeout, OnError: rs.OnError, Answer: rs.Answer,
 			Passthrough: rs.Passthrough, StripWords: rs.StripWords,
@@ -220,6 +226,9 @@ func Parse(raw []byte, self string) (*Rules, error) {
 			s.Temperature = *rs.Temperature
 		}
 		s.Threshold = DefaultThreshold
+		if rs.Threshold != nil && len(rs.Choices) > 0 {
+			return nil, fmt.Errorf("steps[%d].threshold: a choices step picks a label, it has no verdict to cut (compare its probabilities in a when instead)", i)
+		}
 		if rs.Threshold != nil {
 			s.Threshold = *rs.Threshold
 		}
@@ -311,11 +320,24 @@ func (r *Rules) Validate(self string) error {
 					return fmt.Errorf("%s: on_timeout and on_error do not apply to a passthrough step (it ends the run; for a fallback model, call an alias with fallbacks)", p)
 				}
 			} else if s.SystemOne {
-				if s.Question == "" {
-					return fmt.Errorf("%s: a systemone step needs question and criteria", p)
+				switch {
+				case s.Question == "":
+					return fmt.Errorf("%s: a systemone step needs question and criteria (or choices)", p)
+				case len(s.Criteria) > 0 && len(s.Choices) > 0:
+					return fmt.Errorf("%s: set criteria (a yes/no question) or choices (pick one label), not both", p)
+				case len(s.Criteria) == 0 && len(s.Choices) == 0:
+					return fmt.Errorf("%s: a systemone step needs question and criteria (or choices)", p)
 				}
-				if len(s.Criteria) == 0 {
-					return fmt.Errorf("%s: a systemone step needs question and criteria", p)
+				if len(s.Choices) == 1 {
+					return fmt.Errorf("%s.choices: at least two labels are needed to choose between", p)
+				}
+				for label, meaning := range s.Choices {
+					if strings.TrimSpace(label) == "" || strings.ContainsAny(label, " \t\n") {
+						return fmt.Errorf("%s.choices: label %q must be non-empty and contain no whitespace", p, label)
+					}
+					if strings.TrimSpace(meaning) == "" {
+						return fmt.Errorf("%s.choices.%s: say what the label means; the model chooses by it", p, label)
+					}
 				}
 			} else if s.Prompt == "" {
 				return fmt.Errorf("%s: a chat step needs prompt", p)
@@ -326,6 +348,9 @@ func (r *Rules) Validate(self string) error {
 			if s.Timeout < 0 {
 				return fmt.Errorf("%s.timeout must be >= 0", p)
 			}
+		}
+		if len(s.Choices) > 0 && (!s.SystemOne || s.Passthrough) {
+			return fmt.Errorf("%s.choices applies only to a systemone step", p)
 		}
 		if s.Input != "" {
 			if s.Passthrough || !s.IsCall() {
