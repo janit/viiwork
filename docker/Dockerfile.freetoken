@@ -15,12 +15,13 @@
 #   * There is no official FreeToken image to start from, so the engine is
 #     installed here. That makes the build slow (torch and its CUDA wheels) and
 #     the image large — several gigabytes.
-#   * It must be a *devel* CUDA image, not a runtime one. FreeToken JIT-compiles
-#     its kernels on first use and needs nvcc on PATH at RUN TIME, not just at
-#     build time. A runtime image passes docker build and then fails on the
-#     first request. The kernel-cache wheel below shortens that compile; it does
-#     not remove it, because a kernel absent from the cache still falls back to
-#     nvcc.
+#   * It must be a *devel* CUDA image, not a runtime one. Since 0.2.5
+#     FreeToken compiles its own JIT kernels with NVRTC from the pip CUDA
+#     packages, but two things still call nvcc at RUN TIME: the ggml kernels of
+#     a GGUF model that the kernel-cache wheel below does not hold, and
+#     FlashInfer, which JIT-compiles without flashinfer-cubin and
+#     flashinfer-jit-cache. A runtime image passes docker build and can then
+#     fail on the first request.
 #   * The JIT cache and the model cache belong on volumes. Without them every
 #     container start recompiles kernels and re-downloads weights — see
 #     docker/compose.freetoken.yaml.
@@ -50,8 +51,8 @@ ARG FREETOKEN_CHANNEL=pypi
 # pypi only: the release to install. Empty takes the latest, which makes a
 # rebuild non-reproducible; the default is the release this tree was checked
 # against. 0.1.3 is the floor: below it the node's `--moe-strategy` is
-# unrecognised and every backend dies at load. Flint needs 0.2.1; 0.2.3 since v2.13.2.
-ARG FREETOKEN_VERSION=0.2.3
+# unrecognised and every backend dies at load. Flint needs 0.2.1; 0.2.3 since v2.13.2, 0.2.5 since v2.19.1.
+ARG FREETOKEN_VERSION=0.2.5
 # nightly only: fail the build unless nightly is built from this commit.
 ARG FREETOKEN_COMMIT=
 # Set to 0 to skip the prebuilt kernel cache and JIT everything on first use.
@@ -128,11 +129,12 @@ RUN python3 -m venv "$VIRTUAL_ENV" \
 
 # Prebuilt CUDA kernels, when the installed engine has a cache that matches.
 #
-# FreeToken compiles its kernels with nvcc on first use. On a fresh machine that
-# is minutes added to a start that is already long, and it is why this image
-# carries a devel CUDA base. Upstream publishes a companion wheel of prebuilt
-# .so files — freetoken-kernel-cache — whose default arch list covers sm_80
-# through sm_120, so consumer Blackwell included.
+# Since 0.2.5 the wheel — freetoken-kernel-cache — holds only the ggml kernels
+# that GGUF models use; FreeToken's other JIT kernels compile with NVRTC into
+# ~/.cache/freetoken/jit (a volume in docker/compose.freetoken.yaml). Without
+# the wheel a GGUF model's kernels build with nvcc on first use: minutes added
+# to a start that is already long. Its default arch list covers sm_80 through
+# sm_120, so consumer Blackwell included.
 #
 # It is NOT on PyPI: it exists only as a GitHub release asset, and
 # `freetoken[accel]` (which is just [fi, sgl]) does not pull it. Three things

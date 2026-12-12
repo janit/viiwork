@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.19.1
+
+- **FreeToken 0.2.5** (was 0.2.3) in `docker/Dockerfile.freetoken`, and in
+  `docker/compose.freetoken.yaml`, whose example still pinned 0.2.1. 0.2.5
+  compiles its JIT kernels with NVRTC into `~/.cache/freetoken/jit`, which
+  the compose file's `~/.cache/freetoken` volume already keeps, and its
+  kernel-cache wheel (`0.2.5+cu130`, matched by the build) now holds only
+  the ggml kernels of GGUF models. The image stays on a devel CUDA base:
+  those kernels without the wheel, and FlashInfer, still call nvcc. 0.2.4
+  and 0.2.5 add Qwen4-35B-A3B (HF, NVFP4 and GGUF, MTP and DFlash 2
+  drafts) and `--tp-size` across one host's GPUs. The image builds and
+  `ft --version` reports 0.2.5; no mesh node runs FreeToken, so it has not
+  served under this release.
+
 ## v2.19.0
 
 - **A hybrid gate can choose among labels** (`choices:`, `docs/hybrid.md`).
