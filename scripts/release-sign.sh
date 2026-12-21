@@ -10,7 +10,8 @@
 # ever executed: the rebuild and the signing tool both come from COMMIT, so
 # neither a compromised workflow nor anyone who can move the public tag can get
 # other code signed, or run code on the machine that holds the key. The Go
-# sources are identical in the private and public trees and builds are
+# sources are identical in the private and public trees, once the
+# private-only paths in scripts/private-sources.txt are removed, and builds are
 # reproducible (-trimpath), so a genuine release matches byte for byte and
 # anything else fails closed. docs/releases.md.
 #
@@ -62,6 +63,13 @@ fi
 echo "==> rebuilding $tag from $commit"
 mkdir -p "$work/src"
 git -C "$src_repo" archive "$commit" | tar -x -C "$work/src"
+# CI builds the public tree, which publish.sh cut without the private-only
+# sources: leave out the same files, from this checkout's list (trusted, and
+# present even when COMMIT predates it).
+while read -r p; do
+	case $p in '' | '#'*) continue ;; esac
+	rm -rf "${work:?}/src/${p:?}"
+done < "$src_repo/scripts/private-sources.txt"
 (cd "$work/src" && ./scripts/build-release.sh "$tag" "$work/local" >/dev/null)
 (cd "$work/src" && GOTOOLCHAIN="go$(sed -n 's/^go //p' go.mod)" go build -o "$work/viiwork-release" ./cmd/viiwork-release)
 

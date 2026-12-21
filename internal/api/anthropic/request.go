@@ -175,13 +175,15 @@ func (dialect) Decode(_ *http.Request, body []byte) (api.Request, bool, error) {
 	if sys := systemText(in.System); sys != "" {
 		out.Messages = append(out.Messages, oaMessage{Role: "system", Content: sys})
 	}
+	var conv []oaMessage
 	for _, m := range in.Messages {
 		msgs, err := translateMessage(m)
 		if err != nil {
 			return api.Request{}, false, err
 		}
-		out.Messages = append(out.Messages, msgs...)
+		conv = append(conv, msgs...)
 	}
+	out.Messages = foldForStrictTemplates(out.Messages, conv)
 	for _, t := range in.Tools {
 		if len(t.InputSchema) == 0 {
 			continue // a server tool (web search and the like): nothing runs it here
@@ -288,6 +290,16 @@ func translateMessage(m message) ([]oaMessage, error) {
 		}
 		// thinking and redacted_thinking: dropped, see the package comment.
 	}
+	// Text sent in the same turn as tool results (Claude Code puts a loaded
+	// skill or its reminders there) goes into the last result rather than a
+	// user message after it: a strict template (Mistral's) wants the
+	// assistant next after tool results. A turn with an image keeps its user
+	// message, since a tool message carries text only.
+	if len(out) > 0 && len(calls) == 0 && len(parts) > 0 && textOnly(parts) {
+		last := &out[len(out)-1]
+		last.Content = joinNonEmpty(last.Content.(string), joinText(parts))
+		return out, nil
+	}
 	if len(parts) > 0 || len(calls) > 0 {
 		msg := oaMessage{Role: m.Role, ToolCalls: calls}
 		switch {
@@ -366,4 +378,113 @@ func joinText(parts []oaPart) string {
 		b.WriteString(p.Text)
 	}
 	return b.String()
+}
+
+// foldForStrictTemplates appends the conversation to the leading messages
+// (the system prompt, if any) in a shape every chat template accepts.
+// Messages API clients send what OpenAI templates do not all take: Claude
+// Code sends system messages in the middle of a conversation (its hook
+// output and reminders), which Mistral's template refuses outright, and
+// separate user turns can end up next to each other once those are folded.
+// So: a system message before the first other message joins the leading
+// system prompt; a later one is added to the user or tool message before it,
+// or to the next user message when it follows an assistant turn; and two
+// user messages in a row become one.
+func foldForStrictTemplates(head, conv []oaMessage) []oaMessage {
+	out := head
+	var pending []string
+	for _, m := range conv {
+		if m.Role == "system" {
+			text := contentText(m.Content)
+			if text == "" {
+				continue
+			}
+			switch {
+			case len(out) == len(head) && len(head) > 0 && head[0].Role == "system":
+				out[0].Content = joinNonEmpty(contentText(out[0].Content), text)
+			case len(out) == len(head):
+				out = append(out, oaMessage{Role: "system", Content: text})
+				head = out
+			case out[len(out)-1].Role == "user" || out[len(out)-1].Role == "tool":
+				appendText(&out[len(out)-1], text)
+			default:
+				pending = append(pending, text)
+			}
+			continue
+		}
+		if m.Role == "user" && len(pending) > 0 {
+			prependText(&m, strings.Join(pending, "\n\n"))
+			pending = nil
+		}
+		if m.Role == "user" && len(out) > len(head) && out[len(out)-1].Role == "user" {
+			mergeUser(&out[len(out)-1], m)
+			continue
+		}
+		out = append(out, m)
+	}
+	if len(pending) > 0 {
+		out = append(out, oaMessage{Role: "user", Content: strings.Join(pending, "\n\n")})
+	}
+	return out
+}
+
+// contentText is a message's text: its string content, or its text parts
+// joined.
+func contentText(c any) string {
+	switch v := c.(type) {
+	case string:
+		return v
+	case []oaPart:
+		var texts []oaPart
+		for _, p := range v {
+			if p.Type == "text" {
+				texts = append(texts, p)
+			}
+		}
+		return joinText(texts)
+	}
+	return ""
+}
+
+func joinNonEmpty(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + "\n\n" + b
+}
+
+// appendText adds text at the end of a message's content.
+func appendText(m *oaMessage, text string) {
+	if parts, ok := m.Content.([]oaPart); ok {
+		m.Content = append(parts, oaPart{Type: "text", Text: text})
+		return
+	}
+	s, _ := m.Content.(string)
+	m.Content = joinNonEmpty(s, text)
+}
+
+// prependText adds text at the start of a message's content.
+func prependText(m *oaMessage, text string) {
+	if parts, ok := m.Content.([]oaPart); ok {
+		m.Content = append([]oaPart{{Type: "text", Text: text}}, parts...)
+		return
+	}
+	s, _ := m.Content.(string)
+	m.Content = joinNonEmpty(text, s)
+}
+
+// mergeUser adds a user message's content to the user message before it.
+func mergeUser(into *oaMessage, m oaMessage) {
+	if parts, ok := m.Content.([]oaPart); ok {
+		if s, ok := into.Content.(string); ok {
+			into.Content = append([]oaPart{{Type: "text", Text: s}}, parts...)
+			return
+		}
+		into.Content = append(into.Content.([]oaPart), parts...)
+		return
+	}
+	appendText(into, contentText(m.Content))
 }

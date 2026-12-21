@@ -1,0 +1,12 @@
+# Paths in this repository that never reach the public tree, read by two
+# scripts so they cannot drift apart: publish.sh excludes each one from the
+# snapshot (anchored at the root), and release-sign.sh removes each one from
+# its rebuild before comparing, because CI builds the public tree and the
+# archives must match byte for byte.
+#
+# The fusion engine runs Trail Openers' fusion-endpoint, which is
+# proprietary: the engine, its blank import and its image stay private.
+# The public build has one engine fewer and nothing else changes.
+internal/engine/fusion/
+internal/engine/all/fusion.go
+docker/Dockerfile.fusion

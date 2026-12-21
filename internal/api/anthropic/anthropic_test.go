@@ -44,7 +44,9 @@ func TestDecodeConversationWithTools(t *testing.T) {
 		t.Fatalf("think = %v, want on for thinking enabled", think)
 	}
 	msgs := out["messages"].([]any)
-	want := []string{"system", "user", "assistant", "tool", "user"}
+	// The text sent with the tool result joins the result (strict templates
+	// want the assistant next after tool results).
+	want := []string{"system", "user", "assistant", "tool"}
 	if len(msgs) != len(want) {
 		t.Fatalf("got %d messages, want %d: %v", len(msgs), len(want), msgs)
 	}
@@ -66,7 +68,7 @@ func TestDecodeConversationWithTools(t *testing.T) {
 		t.Fatalf("tool call %v", call)
 	}
 	tool := msgs[3].(map[string]any)
-	if tool["tool_call_id"] != "call_1" || tool["content"] != "a.go" {
+	if tool["tool_call_id"] != "call_1" || tool["content"] != "a.go\n\nnow count them" {
 		t.Fatalf("tool message %v", tool)
 	}
 	if tools := out["tools"].([]any); len(tools) != 1 {
@@ -77,6 +79,129 @@ func TestDecodeConversationWithTools(t *testing.T) {
 	}
 	if so := out["stream_options"].(map[string]any); so["include_usage"] != true {
 		t.Fatalf("stream_options %v", so)
+	}
+}
+
+// roles lists the translated messages' roles and contents.
+func roles(t *testing.T, out map[string]any) ([]string, []any) {
+	t.Helper()
+	var rs []string
+	var cs []any
+	for _, m := range out["messages"].([]any) {
+		mm := m.(map[string]any)
+		rs = append(rs, mm["role"].(string))
+		cs = append(cs, mm["content"])
+	}
+	return rs, cs
+}
+
+func eqRoles(a []string, b ...string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Claude Code sends its hook output and reminders as system messages inside
+// messages. Mistral's template refuses any system message but the first, so
+// each one joins the turn next to it.
+func TestDecodeFoldsMidConversationSystem(t *testing.T) {
+	out, _ := decode(t, `{"model":"m","max_tokens":10,"system":"prompt","messages":[
+	  {"role":"user","content":"hello"},
+	  {"role":"system","content":[{"type":"text","text":"hook context"}]}]}`)
+	rs, cs := roles(t, out)
+	if !eqRoles(rs, "system", "user") || cs[1] != "hello\n\nhook context" {
+		t.Fatalf("roles %v contents %v", rs, cs)
+	}
+
+	// after a tool result: into the result
+	out, _ = decode(t, `{"model":"m","max_tokens":10,"messages":[
+	  {"role":"user","content":"ls"},
+	  {"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"Bash","input":{}}]},
+	  {"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"a.go"}]},
+	  {"role":"system","content":"reminder"}]}`)
+	rs, cs = roles(t, out)
+	if !eqRoles(rs, "user", "assistant", "tool") || cs[2] != "a.go\n\nreminder" {
+		t.Fatalf("roles %v contents %v", rs, cs)
+	}
+
+	// after an assistant turn: at the start of the next user message
+	out, _ = decode(t, `{"model":"m","max_tokens":10,"messages":[
+	  {"role":"user","content":"hi"},
+	  {"role":"assistant","content":"hello"},
+	  {"role":"system","content":"reminder"},
+	  {"role":"user","content":"next"}]}`)
+	rs, cs = roles(t, out)
+	if !eqRoles(rs, "user", "assistant", "user") || cs[2] != "reminder\n\nnext" {
+		t.Fatalf("roles %v contents %v", rs, cs)
+	}
+
+	// before anything else, with no system prompt: it becomes the prompt
+	out, _ = decode(t, `{"model":"m","max_tokens":10,"messages":[
+	  {"role":"system","content":"first"},
+	  {"role":"system","content":"second"},
+	  {"role":"user","content":"hi"}]}`)
+	rs, cs = roles(t, out)
+	if !eqRoles(rs, "system", "user") || cs[0] != "first\n\nsecond" {
+		t.Fatalf("roles %v contents %v", rs, cs)
+	}
+
+	// before anything else, with a system prompt: it joins the prompt
+	out, _ = decode(t, `{"model":"m","max_tokens":10,"system":"prompt","messages":[
+	  {"role":"system","content":"more"},
+	  {"role":"user","content":"hi"}]}`)
+	rs, cs = roles(t, out)
+	if !eqRoles(rs, "system", "user") || cs[0] != "prompt\n\nmore" {
+		t.Fatalf("roles %v contents %v", rs, cs)
+	}
+
+	// after an assistant turn, with no user message after it: a user message
+	out, _ = decode(t, `{"model":"m","max_tokens":10,"messages":[
+	  {"role":"user","content":"hi"},
+	  {"role":"assistant","content":"hello"},
+	  {"role":"system","content":"reminder"}]}`)
+	rs, cs = roles(t, out)
+	if !eqRoles(rs, "user", "assistant", "user") || cs[2] != "reminder" {
+		t.Fatalf("roles %v contents %v", rs, cs)
+	}
+}
+
+// Two user messages in a row become one.
+func TestDecodeMergesAdjacentUserMessages(t *testing.T) {
+	out, _ := decode(t, `{"model":"m","max_tokens":10,"messages":[
+	  {"role":"user","content":"one"},
+	  {"role":"user","content":[{"type":"text","text":"two"}]}]}`)
+	rs, cs := roles(t, out)
+	if !eqRoles(rs, "user") || cs[0] != "one\n\ntwo" {
+		t.Fatalf("roles %v contents %v", rs, cs)
+	}
+	// with an image, the parts are kept
+	out, _ = decode(t, `{"model":"m","max_tokens":10,"messages":[
+	  {"role":"user","content":"one"},
+	  {"role":"user","content":[{"type":"image","source":{"type":"url","url":"http://x/i.png"}},{"type":"text","text":"two"}]}]}`)
+	rs, cs = roles(t, out)
+	parts, ok := cs[0].([]any)
+	if !eqRoles(rs, "user") || !ok || len(parts) != 3 {
+		t.Fatalf("roles %v contents %v", rs, cs)
+	}
+}
+
+// A tool result with an image beside it keeps its user message: a tool
+// message carries text only.
+func TestDecodeToolResultWithImageKeepsUser(t *testing.T) {
+	out, _ := decode(t, `{"model":"m","max_tokens":10,"messages":[
+	  {"role":"user","content":"shot"},
+	  {"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"Shot","input":{}}]},
+	  {"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"done"},
+	    {"type":"image","source":{"type":"url","url":"http://x/i.png"}},{"type":"text","text":"see"}]}]}`)
+	rs, cs := roles(t, out)
+	if !eqRoles(rs, "user", "assistant", "tool", "user") || cs[2] != "done" {
+		t.Fatalf("roles %v contents %v", rs, cs)
 	}
 }
 

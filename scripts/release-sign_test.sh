@@ -50,8 +50,13 @@ esac
 EOF
 chmod +x "$tmp/bin/gh"
 
-# CI's release, built from the committed tree.
+# CI's release, built from the committed tree as publish.sh cuts it: without
+# the private-only sources (scripts/private-sources.txt).
 git archive HEAD | (mkdir -p "$tmp/src" && tar -x -C "$tmp/src")
+while read -r p; do
+	case $p in '' | '#'*) continue ;; esac
+	rm -rf "${tmp:?}/src/${p:?}"
+done < scripts/private-sources.txt
 (cd "$tmp/src" && ./scripts/build-release.sh "$version" "$tmp/ci" >/dev/null)
 (cd "$tmp/src" && go build -o "$tmp/viiwork-release" ./cmd/viiwork-release)
 "$tmp/viiwork-release" keygen --key "$tmp/key" --pub "$tmp/test.pub" >/dev/null

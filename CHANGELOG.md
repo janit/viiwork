@@ -1,5 +1,24 @@
 # Changelog
 
+## v2.20.0-beta2
+
+- **The Messages API translates into a conversation strict chat templates
+  accept** (`internal/api/anthropic`). Claude Code failed on Mistral 5 Nano
+  ("Server error", retrying) because its template allows one system message
+  only, at the start, and wants the assistant next after tool results, while
+  Claude Code sends system messages mid-conversation (its hook output and
+  reminders) and returns tool results with text in one turn. Now a system
+  message inside `messages` joins the turn beside it, text sent with tool
+  results is added to the last result, and adjacent user messages merge. A
+  tool result with an image beside it keeps its user message. Qwen's
+  templates accepted both shapes, so nothing changes for them but the
+  layout. Verified by rendering recorded Claude Code requests through
+  Nano's unmodified template (docs/api-integration.md).
+- **`release-sign.sh` rebuilds the public tree.** It now leaves out the
+  private-only sources that `publish.sh` excludes, from one shared list
+  (`scripts/private-sources.txt`), so its rebuild matches CI's archives
+  again. v2.20.0-beta1 was signed this way.
+
 ## v2.20.0-beta1
 
 Two new engines, Basalt and colibri, and the engine pins moved

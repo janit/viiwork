@@ -541,6 +541,16 @@ translated conversation.
   model's reasoning on and returns it as thinking blocks; without it the node
   hides reasoning, as it does for an OpenAI client that did not ask. Thinking
   blocks a client sends back are dropped, and so is `cache_control`.
+- **Conversation shape:** the translated conversation is one every chat
+  template accepts, including strict ones such as Mistral's (only one system
+  message, at the start; the assistant next after tool results). A system
+  message inside `messages` (Claude Code sends its hook output and reminders
+  that way) joins the turn beside it: the system prompt when it comes first,
+  else the user or tool message before it, or the next user message when it
+  follows an assistant turn. Text sent in the same turn as tool results is
+  added to the last result, and two user messages in a row become one. A
+  tool result sent with an image keeps a separate user message, since a tool
+  message carries text only.
 - **Usage:** `input_tokens` excludes the part of the prompt the engine read
   from its cache, which is reported as `cache_read_input_tokens`, as Anthropic
   counts them.
