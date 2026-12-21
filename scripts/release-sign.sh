@@ -93,6 +93,15 @@ echo "==> signing"
 verify_sig
 gh release upload "$tag" --repo "$repo" "$work/ci/SHA256SUMS.sig" --clobber
 echo "==> $tag signed"
+# The workflow's notes end with "Unsigned until ...", which is no longer true:
+# the notes become COMMIT's CHANGELOG.md section with a signed footer. A
+# missing section leaves the notes as they are rather than failing a release
+# that is already signed.
+git -C "$src_repo" show "$commit:CHANGELOG.md" > "$work/CHANGELOG.md"
+if "$src_repo/scripts/release-notes.sh" "$tag" "$work/CHANGELOG.md" > "$work/notes.md"; then
+	printf '\n---\n\nSigned: `SHA256SUMS.sig` covers every archive, and a node stages this release only if the signature verifies.\n' >> "$work/notes.md"
+	gh release edit "$tag" --repo "$repo" --notes-file "$work/notes.md"
+fi
 fi
 
 if [ "${SKIP_IMAGES:-}" != 1 ]; then

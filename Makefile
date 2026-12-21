@@ -1,4 +1,4 @@
-.PHONY: build build-darwin mcp install-mcp accept release test vet-cross clean docker docker-stable docker-rocm docker-vllm docker-freetoken docker-strata docker-strata-cuda up down
+.PHONY: build build-darwin mcp install-mcp accept release test vet-cross clean docker docker-stable docker-rocm docker-vllm docker-freetoken docker-strata docker-strata-cuda docker-colibri docker-colibri-cuda docker-basalt up down
 
 # scripts/version.sh, not `git describe` inline: the private repo carries no
 # tags, so describe reports the last one it can still see. See that script.
@@ -65,6 +65,9 @@ clean:
 #   docker-freetoken                            -> viiwork-freetoken:latest
 #   docker-strata                               -> viiwork-strata:latest
 #   docker-strata-cuda                          -> viiwork-strata-cuda:latest
+#   docker-colibri                              -> viiwork-colibri:latest (gfx906, HIP)
+#   docker-colibri-cuda                         -> viiwork-colibri-cuda:latest
+#   docker-basalt                               -> viiwork-basalt:latest (Blackwell only)
 #
 # One image per engine, all under docker/, named for the ENGINE rather than for
 # a GPU vendor: Dockerfile.rocm is llama.cpp built for ROCm/gfx906, which is the
@@ -93,6 +96,15 @@ docker-vllm:
 
 docker-freetoken:
 	docker build --build-arg VERSION=$(VERSION) -f docker/Dockerfile.freetoken -t viiwork-freetoken .
+
+docker-colibri:
+	docker build --build-arg VERSION=$(VERSION) -f docker/Dockerfile.colibri -t viiwork-colibri .
+
+docker-colibri-cuda:
+	docker build --build-arg VERSION=$(VERSION) -f docker/Dockerfile.colibri-cuda -t viiwork-colibri-cuda .
+
+docker-basalt:
+	docker build --build-arg VERSION=$(VERSION) -f docker/Dockerfile.basalt -t viiwork-basalt .
 
 docker-strata:
 	docker build --build-arg VERSION=$(VERSION) -f docker/Dockerfile.strata -t viiwork-strata .

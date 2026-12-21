@@ -50,6 +50,12 @@ directories and checks that every byte agrees.
    attaches `SHA256SUMS.sig`. `bash scripts/release-sign_test.sh` exercises it
    end to end against a stand-in `gh`.
 
+   The release notes are the version's `CHANGELOG.md` section
+   (`scripts/release-notes.sh`). The workflow adds an "Unsigned until …" line
+   below it, and `release-sign.sh` removes that line once the release is signed,
+   using the published commit's changelog. A tag with no section fails the
+   workflow before anything is published.
+
    The workflow refuses to re-upload archives once a release carries a
    signature, and only its `publish` job, which runs nothing but `gh`, holds
    write access.

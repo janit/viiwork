@@ -1,0 +1,56 @@
+# viiwork on colibri, for NVIDIA cards through CUDA.
+#
+# The sibling of docker/Dockerfile.colibri (gfx906 through HIP): the same
+# colibri release, built with CUDA=1. CUDA_ARCH=portable is colibri's fat
+# binary (SASS for sm_80, 86, 89, 90 and 120), so one image serves the 4090s
+# and the 5090s; a single-arch build (CUDA_ARCH=sm_89) is quicker to compile.
+#
+# The node sets CUDA_DEVICE_ORDER=PCI_BUS_ID and CUDA_VISIBLE_DEVICES per
+# backend, and the engine's --gpu list counts inside that set (the viiwork
+# engine passes 0..n-1). colibri sets CUDA_DEVICE_ORDER=PCI_BUS_ID itself only
+# when it is unset, so the node's value stands.
+#
+# Only the engines named in COLIBRI_TARGETS are compiled (qwen38 is
+# Qwen3.8-Flash-Next and Qwen4-35B-A3B). Nothing is compiled at run time; the
+# runtime image carries cuBLAS, which the engine links. `coli import` uses
+# numpy. The engine writes .coli_usage into the model directory: mount it
+# read-write or set USAGE_SAVE=0 in models[].env.
+
+ARG CUDA_TAG=13.3.1-devel-ubuntu24.04
+ARG CUDA_RUNTIME_TAG=13.3.1-runtime-ubuntu24.04
+
+FROM golang:1.27.4 AS go-build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
+
+FROM nvidia/cuda:${CUDA_TAG} AS colibri-build
+ARG COLIBRI_VERSION=v2.4.0
+ARG COLIBRI_COMMIT=3f367b9bd0b426db1856948c0df94219e1b1a0b7
+ARG COLIBRI_TARGETS=qwen38
+ARG CUDA_ARCH=portable
+ARG JOBS=8
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates git python3 \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 --branch ${COLIBRI_VERSION} https://github.com/JustVugg/colibri /opt/colibri \
+    && test "$(git -C /opt/colibri rev-parse HEAD)" = "${COLIBRI_COMMIT}"
+WORKDIR /opt/colibri/c
+RUN make -j${JOBS} ${COLIBRI_TARGETS} CUDA=1 CUDA_ARCH=${CUDA_ARCH} CUDA_HOME=/usr/local/cuda \
+    && for t in ${COLIBRI_TARGETS}; do test -x "$t"; done \
+    && find . -name '*.o' -delete
+
+FROM nvidia/cuda:${CUDA_RUNTIME_TAG}
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates ipmitool libgomp1 python3 python3-numpy python3-pil \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=colibri-build /opt/colibri /opt/colibri
+COPY --from=go-build /viiwork /usr/local/bin/
+RUN /opt/colibri/c/coli --help >/dev/null
+
+WORKDIR /
+EXPOSE 8086/tcp 7946/tcp 7946/udp
+CMD ["viiwork", "--config", "/etc/viiwork/viiwork.yaml"]

@@ -16,7 +16,7 @@ aging-but-capable GPUs into a practical inference cluster.
 That fleet is still the reference deployment, but viiwork runs on anything from
 one gaming GPU to racks of cards — AMD, NVIDIA or an Apple Silicon Mac, all in
 one mesh. It doesn't do inference itself: it drives existing engines —
-llama.cpp, vLLM, FreeToken and Strata — and turns them into one fleet. Each node's
+llama.cpp, vLLM, FreeToken, Strata, colibri and Basalt — and turns them into one fleet. Each node's
 GPU resources are available from any endpoint.
 
 ## What you get
@@ -24,7 +24,7 @@ GPU resources are available from any endpoint.
 | | |
 |---|---|
 | One API per machine | Every model on the box on port 8086 → [configuration](docs/configuration.md) |
-| Six engines | llama.cpp, vLLM, FreeToken, Strata, SystemOne, hybrid side by side → [models](docs/models.md) |
+| Engines side by side | llama.cpp, vLLM, FreeToken, Strata, colibri, Basalt, SystemOne, hybrid → [models](docs/models.md) |
 | Self-assembling mesh | No peer lists; routes to whoever has a free slot → [mesh](docs/mesh.md) |
 | Aliases | Stable names like `stable-coder`, switched once for the fleet → [aliases](docs/mesh.md#aliases) |
 | Dashboards | Models, jobs, backends, prompts, power → [dashboards](docs/dashboards.md) |
@@ -148,10 +148,13 @@ models:
 | `vllm` | `vllm serve` | tensor-parallel across its cards |
 | `freetoken` | `ft serve` | one card per process, MoE experts in host RAM |
 | `strata` | `python -m serve.server` (Strata) | Qwen3.8-Flash-Next and Qwen4-35B-A3B, layers split across a backend's cards |
+| `colibri` | `coli serve` (colibri) | MoE experts tiered card, RAM and disk; CUDA, gfx906 through HIP, or CPU; a GGUF imported with `coli import` |
+| `basalt` | `basalt serve` (Basalt) | NVIDIA Blackwell only; a `.basalt` pack, experts that do not fit in RAM |
 | `systemone` | `llama-server` (decision mode) | typed questions on `POST /v1/systemone`, no text generation → [systemone](docs/systemone.md) |
 | `hybrid` | the node's own binary (`viiwork hybrid-backend`) | no weights: a rule program over the fleet's models → [hybrid](docs/hybrid.md) |
+| `remote` | the node's own binary (`viiwork remote-backend`) | no weights: a forwarding proxy to an OpenAI-compatible server outside the mesh → [remote](docs/remote.md) |
 
-All six can run on one node. Adding an engine is one package plus one line.
+Any of them can run side by side on one node. Adding an engine is one package plus one line.
 → [docs/adding-an-engine.md](docs/adding-an-engine.md)
 
 ## Models and hardware
@@ -208,6 +211,9 @@ driving the fleet. → [docs/security.md](docs/security.md)
 | `viiwork-freetoken` | `freetoken` | `make docker-freetoken` |
 | `viiwork-strata` | `strata` on ROCm / gfx906 | `make docker-strata` |
 | `viiwork-strata-cuda` | `strata` on CUDA | `make docker-strata-cuda` |
+| `viiwork-colibri` | `colibri` on ROCm / gfx906 | `make docker-colibri` |
+| `viiwork-colibri-cuda` | `colibri` on CUDA | `make docker-colibri-cuda` |
+| `viiwork-basalt` | `basalt` on CUDA (Blackwell) | `make docker-basalt` |
 
 Releases also ship signed static binaries for linux/amd64, linux/arm64 and
 darwin/arm64. → [BUILDS.md](BUILDS.md) · [docs/releases.md](docs/releases.md)

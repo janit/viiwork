@@ -1,0 +1,1 @@
+{"engine": {"model": "qwen4", "max_context": 131072}, "live": {"state": "generating", "queued": 1, "slots": {"total": 2, "active": 2, "queue_depth": 1}}, "requests": []}

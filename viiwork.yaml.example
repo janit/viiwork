@@ -218,6 +218,50 @@ models:
   #   parallel: 2              # concurrent judgements (slots)
   #   context: 32768           # what the mesh publishes; the judge's real cap
 
+  # A remote model (docs/remote.md): an OpenAI-compatible server outside the
+  # mesh, published under this name. `path` is the upstream's base URL, not a
+  # file; the backend is the node's own binary, a forwarding proxy. The key
+  # comes from the environment variable api_key_env names, never this file.
+  # - name: b200-flash
+  #   engine: remote
+  #   path: https://b200.example.com/v1
+  #   context: 131072          # what the upstream serves; nothing checks it
+  #   parallel: 4              # concurrent requests this node sends it
+  #   remote:
+  #     model: qwen3.8-flash-next   # the upstream's name (default: name)
+  #     api_key_env: B200_TOKEN
+
+  # colibri: `coli serve`, a C engine that keeps hot MoE experts on the card,
+  # warm ones in RAM and cold ones on the disk. `path` is a colibri model
+  # directory, which `coli import FILE-00001-of-0000N.gguf --out DIR` writes
+  # next to a published GGUF in seconds (it links the GGUF, which must stay at
+  # the same path inside the container). One card per backend is the shape
+  # measured; gpus: [] runs it on the CPU. Images need Pillow (in the image).
+  # - name: qwen4-35b-a3b
+  #   engine: colibri
+  #   path: /models/qwen4.colibri
+  #   gpus: [1]
+  #   context: 131072          # per KV slot -> --ctx
+  #   parallel: 1              # -> --kv-slots (more than one turns MTP off)
+  #   colibri:                 # optional; these are the defaults
+  #     binary: /opt/colibri/c/coli
+  #     vram: 0                # --vram GB; 0 lets colibri size it
+
+  # Basalt: `basalt serve`, NVIDIA Blackwell only (an Ada card cannot be a
+  # backend's card). `path` is a .basalt pack (Hugging Face jesdga/*-Basalt),
+  # not a GGUF. Vision is off unless args turn it on.
+  # - name: qwen4-35b-a3b
+  #   engine: basalt
+  #   path: /packs/Qwen4-35B-A3B-NVFP4.basalt
+  #   gpus: [1]
+  #   context: 131072          # per slot -> --max-context
+  #   parallel: 2              # -> --max-running
+  #   args: ["--vision", "dynamic"]
+  #   basalt:                  # optional; these are the defaults
+  #     binary: /opt/basalt/bin/basalt
+  #     kv: int8               # --kv
+  #     gpu_mode: peer         # --gpu-mode, only for two or more cards
+
   # A model fetched and seeded by the host's viiwork-parrot instead of a local
   # file (docs/models.md). Set path or source, not both.
   # - name: granite-4.2-8b

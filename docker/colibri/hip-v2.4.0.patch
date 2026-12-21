@@ -1,0 +1,14 @@
+diff --git a/c/backend_gpu_compat.h b/c/backend_gpu_compat.h
+index e35a6ad0..598c5116 100644
+--- a/c/backend_gpu_compat.h
++++ b/c/backend_gpu_compat.h
+@@ -160,6 +160,9 @@ static inline hipError_t cudaGraphInstantiate(hipGraphExec_t *exec,
+ #define cudaMallocHost           hipHostMalloc
+ #define cudaFreeHost             hipHostFree
+ #define cudaHostAlloc            hipHostMalloc        /* cuda_chain.cu: mapped host buffers */
++#define cudaPointerAttributes    hipPointerAttribute_t  /* cu_xb.cu: pinned-host check on uploads */
++#define cudaPointerGetAttributes hipPointerGetAttributes
++#define cudaMemoryTypeHost       hipMemoryTypeHost
+ #define cudaHostAllocMapped      hipHostMallocMapped
+ #define cudaHostAllocPortable    hipHostMallocPortable   /* cu_xb.cu: the tier's host pool and scratch */
+ #define cudaHostAllocWriteCombined hipHostMallocWriteCombined

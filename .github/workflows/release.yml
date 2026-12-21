@@ -45,12 +45,17 @@ jobs:
           cache: false
       - name: Build
         run: ./scripts/build-release.sh "$TAG" dist
+      # The tag's CHANGELOG.md section, as the release notes. Outside dist's
+      # archives: SHA256SUMS never lists it and nothing signs it.
+      - name: Notes
+        run: ./scripts/release-notes.sh "$TAG" > notes.md
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release
           path: |
             dist/*.tar.gz
             dist/SHA256SUMS
+            notes.md
           if-no-files-found: error
 
   # Only gh runs with write access.
@@ -63,7 +68,7 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: release
-          path: dist
+          path: artifact
       - name: Publish (unsigned)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,8 +81,9 @@ jobs:
           # A beta is a pre-release, so it never becomes the latest release.
           prerelease=
           case "$TAG" in *-*) prerelease=--prerelease ;; esac
+          # release-sign.sh replaces the footer once it signs.
+          { cat artifact/notes.md; printf '\n---\n\nUnsigned until `SHA256SUMS.sig` is attached. Nodes refuse a release without a valid signature.\n'; } > notes.md
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "$TAG" $prerelease \
-              --notes "Unsigned until SHA256SUMS.sig is attached. Nodes refuse a release without a valid signature."
+            gh release create "$TAG" --verify-tag --title "$TAG" $prerelease --notes-file notes.md
           fi
-          gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
+          gh release upload "$TAG" artifact/dist/*.tar.gz artifact/dist/SHA256SUMS --clobber

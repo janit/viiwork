@@ -1,0 +1,1 @@
+{"status": "ok", "arch": "olmoe", "scheduler": {"active": 0, "queued": 0, "capacity": 1, "max_queue": 8, "queue_timeout_seconds": 300.0, "admitted": 0, "completed": 0, "failed": 0, "rejected": 0, "timed_out": 0, "cancelled": 0}, "engine_restarts": 0, "kv_slots": 1, "input_modalities": ["text"], "context_compaction": true, "context_tokens": 4096, "max_tokens": 4096}

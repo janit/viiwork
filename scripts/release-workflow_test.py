@@ -7,7 +7,8 @@
 - the job that runs the build and third-party actions can only read; the job
   that can write runs no third-party code but the artifact download;
 - runs for one tag never interleave;
-- a signed release is never re-uploaded under its signature.
+- a signed release is never re-uploaded under its signature;
+- a new release's notes are the tag's CHANGELOG.md section.
 """
 import re
 import sys
@@ -45,4 +46,7 @@ check("SHA256SUMS.sig" in publish_run and "exit 1" in publish_run, "publish refu
 # releases/latest and GitHub's release page offer to people.
 check('*-*) prerelease=--prerelease' in publish_run and "$prerelease" in publish_run,
       "a tag with a pre-release suffix (vX.Y.Z-beta1) is created as a pre-release")
+build_run = "\n".join(s.get("run", "") for s in jobs.get("build", {}).get("steps", []))
+check("release-notes.sh" in build_run and "--notes-file" in publish_run,
+      "release notes come from the tag's CHANGELOG.md section")
 sys.exit(1 if fail else 0)

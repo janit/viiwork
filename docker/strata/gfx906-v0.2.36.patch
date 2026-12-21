@@ -52,10 +52,10 @@ index ee9b225..45a9a74 100644
  // results, the verify flags): a kernel spins on a word the CPU writes, and the CPU on a word the kernel writes.
  // On AMD that needs FINE-GRAINED (coherent) memory - coarse-grained host memory may sit in the GPU's L2 for the
 diff --git a/engine/src/core/session.cpp b/engine/src/core/session.cpp
-index a8806b2..151b17e 100644
+index 08f2b9d..fddd016 100644
 --- a/engine/src/core/session.cpp
 +++ b/engine/src/core/session.cpp
-@@ -154,7 +154,7 @@ uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void
+@@ -308,7 +308,7 @@ uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void
  }
  
  bool SessionState::init_gdn_deferred(const ModelGeometry& g, int device, std::string& error) {
@@ -64,7 +64,7 @@ index a8806b2..151b17e 100644
      (void) g; (void) device; error = "deferred GDN is CUDA-only"; return false;
  #else
      if (gdn_defer) {
-@@ -197,7 +197,7 @@ bool SessionState::init_gdn_deferred(const ModelGeometry& g, int device, std::st
+@@ -351,7 +351,7 @@ bool SessionState::init_gdn_deferred(const ModelGeometry& g, int device, std::st
  }
  
  void SessionState::flush_gdn_deferred_layer(int64_t ordinal, void* stream) const {
@@ -73,7 +73,7 @@ index a8806b2..151b17e 100644
      if (!gdn_defer) return;
      if (ordinal < gdn_ord0 || ordinal >= gdn_ord0 + gdn_defer_layers) {
          std::fprintf(stderr, "deferred GDN: layer ordinal outside session\n"); std::abort();
-@@ -215,7 +215,7 @@ void SessionState::flush_gdn_deferred(void* stream) const {
+@@ -369,7 +369,7 @@ void SessionState::flush_gdn_deferred(void* stream) const {
  }
  
  bool SessionState::reset_gdn_deferred(void* stream) const {
@@ -83,19 +83,10 @@ index a8806b2..151b17e 100644
                                              (size_t)gdn_alloc * gdn_defer_heads, (cudaStream_t)stream) == cudaSuccess;
  #else
 diff --git a/engine/src/core/verify.cpp b/engine/src/core/verify.cpp
-index 7196501..0fbda5b 100644
+index 3ae1af9..4f27fc7 100644
 --- a/engine/src/core/verify.cpp
 +++ b/engine/src/core/verify.cpp
-@@ -2347,7 +2347,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
-                 if (!side_proj) mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
- #endif
-                 stamp(l, 2, grp);
--#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
-+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
-                 if (batch_rec_ && g_batch_gdn_groups && te - tb <= (nv8211_batch_wide() ? (int) strata::kernels::kVerifyMaxT : 8)) {
-                     strata::kernels::GdnConvGroups cg;
-                     for (int t = tb; t < te;) {
-@@ -2462,7 +2462,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
+@@ -2817,7 +2817,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                          gg.keep[gg.n] = keep_rows ? one_ : nullptr;   // STRATA_BATCH_SELF_COMMIT: the window keeps its one-row groups itself
                          ++gg.n;
                      }
@@ -104,21 +95,48 @@ index 7196501..0fbda5b 100644
                      bool deferred = batch_gdn_deferred_on() && keep_rows;
                      for (int t = tb; deferred && t < te;) {
                          const int first = t;
-@@ -2651,7 +2651,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
-                 };
-                 auto idx_append = [&](cudaStream_t ns) {
-                     if (tree_rec_) return;
--#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
-+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
-                     if (batch_rec_ && !g_no_batch_kv && te - tb <= QsaIndexerAppendGroups::kMax) {
-                         QsaIndexerAppendGroups groups{};
-                         bool ok = true;
-@@ -2953,7 +2953,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
-                 if (!sidem) idx_snap(cs);
-                 // Batch slot runs with distinct Q8 pools share one append launch; unsupported layouts keep the old path.
-                 bool appended_q8_groups = false;
--#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP)
-+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
-                 if (batch_rec_ && !g_no_batch_kv && te - tb <= kKvAppendMaxGroups) {
-                     KvAppendQ8Groups groups{};
-                     bool ok = true;
+diff --git a/engine/src/prefill/gemm.cu b/engine/src/prefill/gemm.cu
+index b1bb8ea..eb266a7 100644
+--- a/engine/src/prefill/gemm.cu
++++ b/engine/src/prefill/gemm.cu
+@@ -1470,7 +1470,7 @@ void Gemm::bf16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64
+     }
+ #endif  // STRATA_RTX30_CUDA
+ #endif
+-#if defined(__HIPCC__)
++#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+     if (!x_f16 && N >= 8192 && strata::core::r9700_pf_sub("STRATA_R9700_Q4_PF_GEMM_BF16", true) &&
+         r9700_gemm::try_launch<true>(X, ldx ? ldx : K, W, Y, ldy, T, N, K, beta, stream_)) return;
+ #endif
+@@ -1527,7 +1527,7 @@ void Gemm::f16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_
+                float beta) {
+     if (T <= 0 || N <= 0) return;
+     if (ldy <= 0) ldy = N;
+-#if defined(__HIPCC__)
++#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+     if (!f16_io_ && r9700_gemm::try_launch<false>(X, K, W, Y, ldy, T, N, K, beta, stream_)) return;
+ #endif
+ #ifdef STRATA_USE_HIP
+@@ -2205,7 +2205,9 @@ bool Gemm::native_bf16_cat_rsh(const uint16_t* X_bf16, const uint16_t* W_route,
+ bool Gemm::bf16_out(const uint16_t* X, const uint16_t* W, uint16_t* Y_bf16, int64_t T, int64_t N, int64_t K) {
+ #if defined(__HIPCC__)
+     if (T <= 0 || N <= 0 || K <= 0 || !X || !W || !Y_bf16 || f16_io_ || !strata::core::r9700_pf_fast()) return false;
++#if defined(STRATA_HIPBLASLT_AVAILABLE)
+     if (try_hipblaslt_bf16_out(hipblaslt_state_, X, W, Y_bf16, T, N, K, stream_)) return true;
++#endif
+     const float alpha = 1.0f, beta = 0.0f;
+     if (cublasGemmEx((cublasHandle_t) handle_, CUBLAS_OP_T, CUBLAS_OP_N, (int) N, (int) T, (int) K, &alpha, W,
+                      CUDA_R_16BF, (int) K, X, CUDA_R_16BF, (int) K, &beta, Y_bf16, CUDA_R_16BF, (int) N,
+diff --git a/engine/src/prefill/gemm_r9700.inc b/engine/src/prefill/gemm_r9700.inc
+index 281319e..89a9e16 100644
+--- a/engine/src/prefill/gemm_r9700.inc
++++ b/engine/src/prefill/gemm_r9700.inc
+@@ -4,7 +4,7 @@
+ // LDS: sA[128][64] (16,384 B) + sB[128][64] (16,384 B) = 32,768 B exact -> 2 CTAs/CU, 0 bank conflicts!
+ // Software-pipelined global->reg loads overlapped with 32 WMMAs/stage + 2D L2-grouped CTA swizzle.
+ 
+-#if defined(__HIPCC__)
++#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)   // gfx1201 only; a gfx906 build has no cuda* aliases this early
+ namespace r9700_gemm {
+ 
+ using h8_t = _Float16 __attribute__((ext_vector_type(8)));

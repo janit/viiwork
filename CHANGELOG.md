@@ -1,5 +1,125 @@
 # Changelog
 
+## v2.20.0-beta1
+
+Two new engines, Basalt and colibri, and the engine pins moved
+(`docker/pins.env`). A beta: the gfx906 prefill check below is still open.
+
+- **New engine `basalt`** (`internal/engine/basalt`): `basalt serve` from
+  [Basalt](https://github.com/jesdga95/basalt) v0.10.0 (a4cfc94f), NVIDIA
+  Blackwell only. `path` is a `.basalt` pack; `basalt:` sets `binary`,
+  `kv` (default int8) and `gpu_mode` (peer, split or pool, passed only for
+  two or more cards). Readiness comes from `/health`'s `loaded` (the
+  endpoint answers 200 while loading) and slots from `/metrics`. The default
+  startup timeout is 30 minutes. `make docker-basalt` builds
+  `viiwork-basalt` with the Qwen4 and Mistral 5 shapes; no published image.
+  On one RTX 5090 (docs/models.md): Qwen4-35B-A3B NVFP4 decodes at 440-1,015
+  tok/s and prefills at 32-36k tok/s, and finished 65 fu-todo apps against
+  Strata's 19. Mistral 5 Nano and Qwen3.8-Flash-Next packs also run.
+- **New engine `remote`** (`internal/engine/remote`, docs/remote.md): a
+  model served by an OpenAI-compatible server that is not a node, such as a
+  rented GPU behind TLS or a hosted API. The backend is the node's own
+  binary run as `viiwork remote-backend`, a forwarding proxy with no
+  weights: `path` is the upstream's base URL, `remote:` names the
+  upstream's model, the variable holding its key and the first-byte
+  timeout. It holds `parallel` slots and refuses 429 when they are full,
+  and forwards no client or mesh header. The model is published, routable
+  and aliasable like any other.
+- **Release notes are the tag's `CHANGELOG.md` section**
+  (`scripts/release-notes.sh`), with an "Unsigned until" line that
+  `release-sign.sh` removes once the release is signed.
+- **New engine `colibri`** (`internal/engine/colibri`): `coli serve` from
+  [colibri](https://github.com/JustVugg/colibri) v2.4.0 (3f367b9b), experts
+  tiered over card, RAM and disk, on CUDA, gfx906 (HIP, with
+  `docker/colibri/hip-v2.4.0.patch`) or the CPU. `path` is a directory
+  written by `coli import`; `colibri:` sets `binary` and `vram`. It serves
+  one prompt at a time, so keep `parallel: 1`. `make docker-colibri` and
+  `make docker-colibri-cuda`; no published image. Slower than every
+  incumbent on an RTX 5090 and a 4070 Super, and its tool calls were
+  unreliable on the 5090.
+
+- **Strata v0.2.36** (was v0.2.29, commit 498e8344; v0.2.32 on
+  2026-12-16, then moved again on 2026-12-21). The CUDA image is
+  upstream's `0.2.36-cuda13` by digest. Its main engine package is
+  0.1.84, published with v0.2.34; 0.2.35 and 0.2.36 changed only
+  NemoChonk's engine (0.2.36 adds a native NemoChonk-Nano-95B-A7B, that
+  is Mistral 5 Nano, `strata-nemochonk` 0.1.88). The q4_lite package is
+  0.1.84 and still pinned. kv-export moved with it: the janit/Strata
+  `kvx` overlay is at BASE v0.2.36 (47abf244, tag `v0.2.36-kvx7`). It
+  applied cleanly. Tests 243 + 119 + 27. Upstream still has no session
+  endpoints. A kvx image builds the engine from the tree, which says
+  0.1.87, so its engine and q4_lite directories are
+  `0.1.87-linux-x86_64-cuda-cuda13`, not upstream's 0.1.84. A host's
+  Strata JSON `exe` and `lib_dirs` must name the directory of the image
+  it runs. Until 0.2.29 the two were the same.
+- **Images built on teddy, 2026-12-21, not deployed:**
+  - `strata-cuda:v0.2.36-kvx7` (kvx with the q4_lite shape, sm 86/89/120);
+  - `viiwork-strata-cuda:v2.20.0-beta1-kvx0.2.36` (viiwork layered on it);
+  - `viiwork-strata:v2.20.0-beta1-strata0.2.36-kvx7` (gfx906, both
+    geometries compiled).
+
+  None has served a model yet.
+- **The gfx906 patch is re-cut for 0.2.36** (`docker/strata/gfx906-v0.2.36.patch`).
+  It is the 0.2.32 patch with its `gemm.cu` hunks moved past a new
+  RTX 30 block. The 0.2.32 notes below still say what it carries.
+- **The 0.2.32 re-cut**, for the record. Upstream now excludes gfx906
+  from most of the CUDA-only guards 0.2.29 needed patched. What is left:
+  - the HIP aliases;
+  - the deferred-GDN guards;
+  - 0.2.32's R9700 (gfx1201) prefill GEMM, left out of a gfx906 build;
+  - `bf16_out`'s hipBLASLt call, now under the guard of its definition.
+- **Served on gb5 (Radeon VII / MI60, gfx906) off the mesh on v0.2.32, 2026-12-16.**
+  ISTA-DASLab's new K-quant Qwen4-35B-A3B builds (revision fb2076cf),
+  prepared as upstream's setup does: the trunk view, the pack, MTP from
+  the in-file blk.40, and the Q8_0 PLE table. They run on
+  `build-906-q4/strata`. Every needle was found:
+  - **GSQ-RCO-Q3_K_XXS, one Radeon VII, 64k context:** prefill 200-360
+    tok/s, decode 70-110 tok/s, needle at 55k tokens.
+  - **GSQ-RCO-Q3_K_XXS, two Radeon VIIs, 262k context:** prefill 480-890
+    tok/s, decode 56-64 tok/s, needle at 174k tokens.
+  - **GSQ-RCO-Q4_K_S, two Radeon VIIs, 262k context:** within 3% of
+    Q3_K_XXS on prefill and the same on decode. Upstream measures its
+    quality as much better (KL 0.021 against 0.086). 2-4 GB of VRAM free
+    per card.
+  - **GSQ-RCO-Q4_K_S, one MI60 (32 GB), 262k context:** all experts
+    resident, prefill 160-290 tok/s, decode 80-90 tok/s.
+  - **kv-export on one Radeon VII:** a 19,796-token session was saved
+    (388 MB, 1.9 s). After a container restart it was imported (0.74 s),
+    and the same turn took 4.3 s instead of 64 s, with 19,601 of 19,605
+    tokens cached and an identical answer.
+  - **Published Q3_K_XXS file:** its sha256 (34b840dd) is not the one
+    0.2.32's setup pins (the makers' pre-release upload, as the release
+    notes say). Q4_K_S matches its pin.
+- **llama.cpp b13537** (was b12973; b13327 on 2026-12-16). It is the
+  newest build with both server-cuda and server-vulkan images and a
+  GitHub release, so the images and a Mac's download are the same build
+  again. b13559 was the newest release on 2026-12-21, but it had no
+  images. Between b13327 and b13537:
+  - no flag the llamacpp or systemone engines pass was removed;
+  - `/v1/systemone` gained request keys and lost none;
+  - the slot save file (`LLAMA_STATE_SEQ_VERSION` 4, the SCKP checkpoint
+    and SDFT draft appendix) is unchanged, so kv_share replicas carry
+    across.
+
+  `GGML_TYPE_COUNT` has been 144 since b13327. That is only because
+  of `GGML_TYPE_PTQ1_0` = 143, a weights-only type. The state parser's
+  bound stays 63, since every cache type is below 44. The comment now
+  says so.
+- **Open check: gfx906 prefill.** The figures below are from b13327.
+  b13537 has not been built or measured on gfx906, so the prefill drop
+  should be re-measured before gb1 moves. b13327 against b12973 on the
+  same card:
+  - **granite-4.2-8b, one card:** decode +5%, 12k prefill -18% (467 against
+    571 tok/s, steady over two runs);
+  - **Qwen3.8-27B, two cards:** decode +6%, 18k prefill -7%.
+  Both builds fall back from flash attention over K/V rows on gfx906.
+- **vLLM v0.35.0** (was v0.32.0; still the newest release on
+  2026-12-21). The image builds (Python 3.14, CUDA
+  13.2), and every flag the engine passes and the
+  `vllm:num_requests_running` metric are still there. Not served: no node
+  runs vLLM under this pin yet.
+- FreeToken stays 0.2.5, still the newest release.
+
 ## v2.19.1
 
 - **FreeToken 0.2.5** (was 0.2.3) in `docker/Dockerfile.freetoken`, and in

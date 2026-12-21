@@ -1,0 +1,60 @@
+# viiwork on Basalt (github.com/jesdga95/basalt), for NVIDIA Blackwell
+# (sm_120: RTX 50-series and RTX PRO Blackwell; sm_121: GB10). An Ada or older
+# card cannot be a Basalt main card, so a backend must name Blackwell cards.
+#
+# Built from source at BASALT_VERSION the way upstream's own Dockerfile does
+# it: CMake builds the engine (bin/basalt) and, through uv, the server's
+# pinned Python environment (.venv, which needs the network at build time).
+# BASALT_MODELS limits the build to some architecture ids; qwen4exp is both
+# Qwen4-35B-A3B and Qwen3.8-Flash-Next, mistral5 is Mistral 5 Nano (since
+# v0.9.0). A pack of another architecture needs
+# its id added, or the server refuses it at load.
+#
+# Run time: Basalt loads cuBLAS at run time (the CUDA runtime image carries
+# it) and needs an R580+ driver. Nothing is compiled after the build. The
+# packs (.basalt files) are tens of GB: mount them, never bake them in.
+
+ARG CUDA_TAG=13.4.3
+
+FROM golang:1.27.4 AS go-build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
+
+FROM nvidia/cuda:${CUDA_TAG}-devel-ubuntu24.04 AS basalt-build
+ARG BASALT_VERSION=v0.10.0
+ARG BASALT_COMMIT=a4cfc94f798402d9895a55a68fdd3fafcc6ec429
+ARG BASALT_MODELS="qwen4exp;mistral5"
+ARG JOBS=16
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates cmake git python3 \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 --branch ${BASALT_VERSION} https://github.com/jesdga95/basalt /opt/basalt \
+    && test "$(git -C /opt/basalt rev-parse HEAD)" = "${BASALT_COMMIT}"
+WORKDIR /opt/basalt
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS="${BASALT_MODELS}" \
+    && UV_PYTHON=/usr/bin/python3 UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never \
+       cmake --build build -j${JOBS} \
+    && test -x bin/basalt
+
+FROM nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates ipmitool libavcodec60 libavformat60 libavutil58 libswscale7 python3 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/basalt
+COPY --from=basalt-build /opt/basalt/.venv /opt/basalt/.venv
+COPY --from=basalt-build /opt/basalt/bin /opt/basalt/bin
+COPY --from=basalt-build /opt/basalt/serve /opt/basalt/serve
+COPY --from=basalt-build /opt/basalt/tools /opt/basalt/tools
+COPY --from=basalt-build /opt/basalt/data /opt/basalt/data
+COPY --from=basalt-build /opt/basalt/pyproject.toml /opt/basalt/uv.lock /opt/basalt/LICENSE /opt/basalt/THIRD_PARTY_LICENSES /opt/basalt/
+COPY --from=go-build /viiwork /usr/local/bin/
+ENV PYTHONUNBUFFERED=1 PATH=/opt/basalt/bin:$PATH
+
+WORKDIR /
+EXPOSE 8086/tcp 7946/tcp 7946/udp
+CMD ["viiwork", "--config", "/etc/viiwork/viiwork.yaml"]

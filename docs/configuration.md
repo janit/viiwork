@@ -55,7 +55,7 @@ was llama.cpp's total, divided across slots — carrying the old number over
 multiplies VRAM use by `parallel`.
 
 The engine named in `engine:` owns the YAML block below it (`llamacpp:`, `vllm:`,
-`freetoken:`, `strata:`, `systemone:`, `hybrid:`); see [Engines](../README.md#engines)
+`freetoken:`, `strata:`, `systemone:`, `hybrid:`, `remote:`); see [Engines](../README.md#engines)
 in the README and [adding-an-engine.md](adding-an-engine.md).
 
 `startup_timeout` is per model, and its default comes from the engine: **10
@@ -193,6 +193,22 @@ models:
     path: /etc/viiwork/hybrid/manager.yaml   # the rule program, not weights
     parallel: 2
     context: 32768          # what the mesh publishes; the judge's real cap
+```
+
+**For `engine: remote`, `path` is the upstream's base URL**: an
+OpenAI-compatible server outside the mesh, published under the model's name.
+The backend is the node's own binary as a forwarding proxy, the key comes from
+the environment variable `remote.api_key_env` names, and `context` is yours to
+vouch for. See [remote.md](remote.md).
+
+```yaml
+models:
+  - name: b200-flash
+    engine: remote
+    path: https://b200.example.com/v1   # the upstream, not a file
+    context: 131072
+    parallel: 4
+    remote: {model: qwen3.8-flash-next, api_key_env: B200_TOKEN}
 ```
 
 ## Tensor-split mode

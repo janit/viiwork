@@ -28,6 +28,7 @@ NVIDIA cards in [Qwen4-35B-A3B](#qwen4-35b-a3b).
 - [Flint and Qwen3.8-27B on one RTX 5090](#flint-and-qwen38-27b-on-one-rtx-5090)
 - [Strata: one MoE family across several cards](#strata-one-moe-family-across-several-cards)
 - [Qwen4-35B-A3B](#qwen4-35b-a3b)
+- [Basalt and colibri: MoE engines for one card](#basalt-and-colibri-moe-engines-for-one-card)
 - [Models from viiwork-parrot](#models-from-viiwork-parrot)
 - [Tuning rules measured on gfx906](#tuning-rules-measured-on-gfx906)
 - [Validated production deployments](#validated-production-deployments)
@@ -329,9 +330,9 @@ models:
   |---|---|---|
   | `strata.dir` | `/opt/strata/terminal` | `/opt/strata/terminal` |
   | `strata.python` | `python3` (default) | `/opt/strata/terminal/python/bin/python3` |
-  | JSON `"exe"` | `/opt/strata/build-906/strata` | `/opt/strata/components/engine/0.1.73-linux-x86_64-cuda-cuda13/strata` |
+  | JSON `"exe"` | `/opt/strata/build-906/strata` | `/opt/strata/components/engine/0.1.84-linux-x86_64-cuda-cuda13/strata` |
   | JSON `"cwd"` | `/opt/strata/terminal` | `/opt/strata/terminal` |
-  | JSON `"lib_dirs"` | — | `["/opt/strata/components/engine/0.1.73-linux-x86_64-cuda-cuda13"]` |
+  | JSON `"lib_dirs"` | — | `["/opt/strata/components/engine/0.1.84-linux-x86_64-cuda-cuda13"]` |
   | expert profile | `/opt/strata/terminal/data/expert-profile.bin` | `/opt/strata/terminal/data/expert-profile.bin` |
 
   The engine directory is named for the engine package's version (0.1.73 in
@@ -581,7 +582,7 @@ second shard is the n-gram table alone (10.7 GiB, IQ4_NL).
 
 | Engine | Runs it | How |
 |---|---|---|
-| `llamacpp` | yes, b12969 or later | the pin, b12973 |
+| `llamacpp` | yes, b12969 or later | the pin, b13537 |
 | `strata` | yes, since Strata 0.2.26 | the release's `q4_lite` engine: `/opt/strata/build-906-q4` (gfx906), the `q4_lite` shape package (CUDA) |
 | `freetoken` | no | not in a release (FreeToken PRs #980 and #981 are open) |
 | `vllm` | not in the pinned image | upstream publishes a separate `vllm/vllm-openai:qwen4` image |
@@ -779,6 +780,54 @@ What the engine needs that is easy to miss:
   refuses the pack and exits with status 2.
 - **The engine is compiled for one model shape**, so the `q4_lite` binary
   serves Qwen4-35B-A3B only, and the release binary cannot.
+
+## Basalt and colibri: MoE engines for one card
+
+Two engines added in v2.20.0, each a different answer to "a mixture of
+experts bigger than the card":
+
+- **`basalt`** runs `basalt serve` ([jesdga95/basalt](https://github.com/jesdga95/basalt)),
+  a C++/CUDA engine for **NVIDIA Blackwell only** (sm_120/121; an Ada card
+  cannot be one of a backend's cards). `path` is a `.basalt` pack, one file
+  with the weights, tokenizer, template, drafter and vision projector,
+  published per model (Hugging Face `jesdga/*-Basalt`), not a GGUF. Experts
+  that do not fit on the card live in host RAM. The image pins v0.10.0 and
+  builds the Qwen4 and Mistral 5 shapes (`make docker-basalt`).
+- **`colibri`** runs `coli serve` ([JustVugg/colibri](https://github.com/JustVugg/colibri)),
+  a C engine that keeps hot experts on the card, warm ones in RAM and cold
+  ones on disk. It runs on CUDA, on gfx906 through HIP, or on the CPU.
+  `path` is a colibri model directory written by `coli import` next to a
+  published GGUF. It serves one prompt at a time: keep `parallel: 1`.
+
+Configuration is in `viiwork.yaml.example`. Neither has a published image:
+`make docker-basalt`, `make docker-colibri` (gfx906) and
+`make docker-colibri-cuda` build them.
+
+### Measured on one RTX 5090
+
+Single stream, 2026-12-18 and 2026-12-21 (Basalt v0.10.0), forge-black:
+
+| model, engine | decode tok/s | prefill 32k / 64k / ~100k tok/s | TTFT ~100k |
+|---|---|---|---|
+| Qwen4-35B-A3B NVFP4, Basalt v0.10.0 | 440-1,015 | 32,115 / 35,860 / 34,383 | 2.5 s |
+| Qwen4-35B-A3B, Strata | 248 | 10,626 / 10,472 / 10,348 | 8.3 s |
+| Qwen4-35B-A3B, colibri | 90-117 | 3,113 / 3,053 / 2,928 | 29.1 s |
+| Qwen3.8-Flash-Next UD-IQ3_XXS, Basalt v0.10.0 | 235 | 6,707 / 10,254 / 10,399 | 8.2 s |
+| Qwen3.8-Flash-Next UD-IQ3_XXS, Strata | 182 | 3,533 / 3,524 / – | – |
+| Mistral 5 Nano MXFP4, Basalt v0.10.0 | 235-317 | 12,572 / 12,538 / 12,718 | 7.6 s |
+| Mistral 5 Nano Q8_0-MXFP4, chonk.cpp v1.2.2 (llama.cpp fork, outside viiwork) | 114-164 | ~2,700-3,200 | ~35 s |
+
+Every needle was found on every row. On the fu-todo agent bench (four
+coding sessions building and testing a small app each, 75 minutes),
+**Basalt Qwen4 finished 65 apps, 64 of them with every hidden test
+passing**, against 19 for Strata Qwen4 on the same card, and on a host
+loaded by unrelated builds. Mistral 5 Nano passed every hidden test on every
+app it finished, under both Basalt and chonk.cpp, at about four times the
+pace on Basalt.
+
+colibri was slower than every incumbent on both an RTX 5090 and an RTX 4070
+Super, and its tool calls were unreliable on the 5090 (50-80% well formed;
+10/10 on the 4070). Its case is hardware the others do not run on.
 
 ## Models from viiwork-parrot
 

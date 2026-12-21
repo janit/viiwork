@@ -9,9 +9,12 @@
 package all
 
 import (
+	_ "github.com/janit/viiwork/v2/internal/engine/basalt"    // Basalt, NVIDIA Blackwell
+	_ "github.com/janit/viiwork/v2/internal/engine/colibri"   // colibri
 	_ "github.com/janit/viiwork/v2/internal/engine/freetoken" // FreeToken
 	_ "github.com/janit/viiwork/v2/internal/engine/hybrid"    // Hybrid rule-program models over the mesh
 	_ "github.com/janit/viiwork/v2/internal/engine/llamacpp"  // llama.cpp, the reference engine
+	_ "github.com/janit/viiwork/v2/internal/engine/remote"    // Remote: an OpenAI-compatible server outside the mesh
 	_ "github.com/janit/viiwork/v2/internal/engine/strata"    // Strata
 	_ "github.com/janit/viiwork/v2/internal/engine/systemone" // SystemOne decision models, on llama-server
 	_ "github.com/janit/viiwork/v2/internal/engine/vllm"      // vLLM

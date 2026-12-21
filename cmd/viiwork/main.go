@@ -30,6 +30,7 @@ import (
 	"github.com/janit/viiwork/v2/internal/node"
 	"github.com/janit/viiwork/v2/internal/parrot"
 	"github.com/janit/viiwork/v2/internal/release"
+	"github.com/janit/viiwork/v2/internal/remote"
 	"github.com/janit/viiwork/v2/internal/setup"
 	"github.com/janit/viiwork/v2/internal/setup/install"
 	"github.com/janit/viiwork/v2/internal/setup/nodectl"
@@ -122,6 +123,11 @@ func run(args []string, env runEnv) int {
 		defer stop()
 		return hybridBackend(ctx, args[1:], env)
 	}
+	if len(args) > 0 && args[0] == "remote-backend" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		return remoteBackend(ctx, args[1:], env)
+	}
 	if len(args) > 0 && args[0] == "uninstall" {
 		in := env.stdin
 		if in == nil {
@@ -160,7 +166,7 @@ func run(args []string, env runEnv) int {
 	engineReqs := fs.Bool("engine-requirements", false, "print the minimum engine versions this binary needs, as JSON, and exit")
 	buildInfo := fs.Bool("build-info", false, "print the version, the llama.cpp pin and its macOS digest as JSON, and exit")
 	fs.Usage = func() {
-		fmt.Fprintf(env.stderr, "usage: viiwork [--config path] [--version]\n       viiwork alias <command> ...\n       viiwork top [--node host:port] [--host name] [--once]\n       viiwork update [status|rollback] ...\n       viiwork update cli [--to PATH] [--dry-run]   (this machine's CLI onto the release its node runs; sudo where the CLI is root's)\n       viiwork join-code [--open] [--config path]\n       viiwork init\n       viiwork stop | start   (this machine's node: it leaves the mesh, every model stops)\n       viiwork down | up [model...]   (this machine's models only: GPUs freed, the node stays in the mesh)\n       viiwork uninstall [--yes] [--delete-models] [--keep-images] [--from-config]\n       viiwork engine-sync   (run by systemd on a Docker install; see docs/releases.md)\n       viiwork hybrid-backend --rules FILE --listen 127.0.0.1:PORT --api URL --name MODEL [--parallel N]   (the hybrid engine backend; launched by the node, see docs/hybrid.md)\n\n")
+		fmt.Fprintf(env.stderr, "usage: viiwork [--config path] [--version]\n       viiwork alias <command> ...\n       viiwork top [--node host:port] [--host name] [--once]\n       viiwork update [status|rollback] ...\n       viiwork update cli [--to PATH] [--dry-run]   (this machine's CLI onto the release its node runs; sudo where the CLI is root's)\n       viiwork join-code [--open] [--config path]\n       viiwork init\n       viiwork stop | start   (this machine's node: it leaves the mesh, every model stops)\n       viiwork down | up [model...]   (this machine's models only: GPUs freed, the node stays in the mesh)\n       viiwork uninstall [--yes] [--delete-models] [--keep-images] [--from-config]\n       viiwork engine-sync   (run by systemd on a Docker install; see docs/releases.md)\n       viiwork hybrid-backend --rules FILE --listen 127.0.0.1:PORT --api URL --name MODEL [--parallel N]   (the hybrid engine backend; launched by the node, see docs/hybrid.md)\n       viiwork remote-backend --listen 127.0.0.1:PORT --name MODEL --base-url URL --model NAME [--key-env VAR] [--parallel N]   (the remote engine backend; launched by the node, see docs/remote.md)\n\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -335,6 +341,52 @@ func hybridBackend(ctx context.Context, args []string, env runEnv) int {
 	}
 	if err := srv.Run(ctx); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(env.stderr, "viiwork hybrid-backend: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// remoteBackend is the remote engine's backend, launched by the node itself
+// (the engine's Command is `viiwork remote-backend ...`): a forwarding proxy
+// to an OpenAI-compatible server outside the mesh. internal/remote.
+func remoteBackend(ctx context.Context, args []string, env runEnv) int {
+	fs := flag.NewFlagSet("remote-backend", flag.ContinueOnError)
+	fs.SetOutput(env.stderr)
+	listen := fs.String("listen", "", "bind address; must be 127.0.0.1 with a port")
+	name := fs.String("name", "", "the mesh model this backend serves")
+	baseURL := fs.String("base-url", "", "the upstream's OpenAI-compatible base URL (models[].path)")
+	model := fs.String("model", "", "the upstream's name for the model")
+	keyEnv := fs.String("key-env", "", "environment variable holding the upstream's key")
+	parallel := fs.Int("parallel", 1, "concurrent requests (slots)")
+	headerTimeout := fs.Duration("header-timeout", 0, "wait for the upstream's response headers (default 5m)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *listen == "" || *name == "" || *baseURL == "" || *model == "" {
+		fmt.Fprint(env.stderr, "usage: viiwork remote-backend --listen 127.0.0.1:PORT --name MODEL --base-url URL --model NAME [--key-env VAR] [--parallel N] [--header-timeout D]\n\nLaunched by the node for a models[] entry with engine: remote; see docs/remote.md\n")
+		return 2
+	}
+	key := ""
+	if *keyEnv != "" {
+		if v, ok := env.lookupEnv(*keyEnv); ok {
+			key = v
+		}
+		if key == "" {
+			fmt.Fprintf(env.stderr, "viiwork remote-backend: %s is not set\n", *keyEnv)
+			return 1
+		}
+	}
+	srv, err := remote.New(remote.Config{
+		Listen: *listen, Name: *name, BaseURL: *baseURL, Model: *model, APIKey: key,
+		Parallel: *parallel, HeaderTimeout: *headerTimeout,
+		Logf: func(format string, a ...any) { fmt.Fprintf(env.stderr, format+"\n", a...) },
+	})
+	if err != nil {
+		fmt.Fprintf(env.stderr, "viiwork remote-backend: %v\n", err)
+		return 1
+	}
+	if err := srv.Run(ctx); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(env.stderr, "viiwork remote-backend: %v\n", err)
 		return 1
 	}
 	return 0

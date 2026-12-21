@@ -1,0 +1,66 @@
+# viiwork on colibri, for gfx906 (Radeon VII, MI50/MI60) through HIP.
+#
+# Named for the engine, not for a GPU vendor: colibri is one C engine whose
+# GPU backend is a single source file compiled by nvcc or hipcc, and its
+# NVIDIA build is the sibling image docker/Dockerfile.colibri-cuda.
+#
+# colibri (github.com/JustVugg/colibri) is built from source at COLIBRI_VERSION
+# on the same community ROCm 7.14 base as the llama.cpp and Strata gfx906
+# images. The build is HIP=1 with HIP_ARCH=gfx906, which colibri's Makefile
+# lists among the archs without matrix cores, so its WMMA kernels are compiled
+# out and every kernel runs the portable path. ROCR_VISIBLE_DEVICES, which the
+# node sets per backend, narrows the cards the engine sees, and the engine's
+# --gpu list counts inside that set (the viiwork engine passes 0..n-1).
+#
+# Only the engines named in COLIBRI_TARGETS are compiled (Makefile targets:
+# qwen38 is Qwen3.8-Flash-Next and Qwen4-35B-A3B). A model of another family
+# needs its target added here, or `coli serve` refuses it at load.
+#
+# Run time: nothing is compiled after the build. The gateway (`coli serve`) is
+# Python standard library plus Pillow and numpy for pictures; `coli import`, which turns a published GGUF
+# into the model directory models[].path names, uses numpy. The engine writes
+# its expert-usage history (.coli_usage) into the model directory, so mount it
+# read-write or set USAGE_SAVE=0 in models[].env.
+
+ARG GFX906_ROCM_BASE=mixa3607/rocm-gfx906:7.14-complete@sha256:622c025824d465faa0f5e59eea4f723845032011df273c3b11e25031965fc428
+
+FROM golang:1.27.4 AS go-build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
+
+FROM ${GFX906_ROCM_BASE}
+ARG COLIBRI_VERSION=v2.4.0
+ARG COLIBRI_COMMIT=3f367b9bd0b426db1856948c0df94219e1b1a0b7
+ARG COLIBRI_TARGETS=qwen38
+# Compile jobs: a node serving live lanes beside the build loses health
+# checks to an uncapped compile.
+ARG JOBS=4
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates git ipmitool libgomp1 python3 python3-numpy python3-pil \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN git clone --depth 1 --branch ${COLIBRI_VERSION} https://github.com/JustVugg/colibri /opt/colibri \
+    && test "$(git -C /opt/colibri rev-parse HEAD)" = "${COLIBRI_COMMIT}"
+# colibri's HIP shim maps the CUDA runtime names its kernels use; v2.4.0's
+# cu_xb.cu added three it does not map. The patch is named for the release
+# and must be re-cut (or dropped, once upstream maps them) when it moves.
+COPY docker/colibri/hip-${COLIBRI_VERSION}.patch /tmp/hip.patch
+RUN git -C /opt/colibri apply /tmp/hip.patch
+WORKDIR /opt/colibri/c
+RUN make -j${JOBS} ${COLIBRI_TARGETS} HIP=1 HIP_ARCH=gfx906 ROCM_HOME=/opt/rocm \
+    && for t in ${COLIBRI_TARGETS}; do test -x "$t"; done \
+    && ./coli --help >/dev/null
+
+COPY --from=go-build /viiwork /usr/local/bin/
+
+ENV HSA_OVERRIDE_GFX_VERSION=9.0.6
+
+WORKDIR /
+EXPOSE 8086/tcp 7946/tcp 7946/udp
+CMD ["viiwork", "--config", "/etc/viiwork/viiwork.yaml"]

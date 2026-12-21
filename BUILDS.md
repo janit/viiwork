@@ -27,7 +27,7 @@ that silently meant "llama.cpp for gfx906" as though no other kind existed.
 ## `docker/Dockerfile.rocm`
 
 Standard upstream llama.cpp from `ggml-org/llama.cpp`, pinned to a release tag
-(currently `b12973`, after llama.cpp v1.0.0, which carries Kolibri-1, Qwen3.5/3.6/3.8 hybrid DeltaNet support,
+(currently `b13327`, after llama.cpp v1.0.0, which carries Kolibri-1, Qwen3.5/3.6/3.8 hybrid DeltaNet support,
 MTP speculative decoding and Qwen4-35B-A3B, which needs `b12969` or later) and patched for the gfx906 FP8 header
 incompatibility. Built on ROCm 7.14 from the community gfx906 image
 (`GFX906_ROCM_BASE` in `docker/pins.env`), the base `Dockerfile.strata` uses.
@@ -62,7 +62,7 @@ docker build --build-arg LLAMA_CPP_VERSION=<tag> -f docker/Dockerfile.rocm -t vi
 ## `docker/Dockerfile.vllm`
 
 The binary dropped into vLLM's own published image, `vllm/vllm-openai`, pinned
-by `VLLM_VERSION` (currently `v0.32.0`). Nothing is rebuilt: that image already
+by `VLLM_VERSION` (currently `v0.35.0`). Nothing is rebuilt: that image already
 carries a matched torch, CUDA and kernel set, and rebuilding the stack is how
 you end up with a torch that disagrees with the driver.
 
@@ -287,7 +287,7 @@ and checks the image's `COMMIT`. Qwen4-35B-A3B runs on the q4_lite package,
 - **The layout is upstream's 0.2 one**: the server and its Python in the
   Terminal (`strata: {dir: /opt/strata/terminal, python:
   /opt/strata/terminal/python/bin/python3}`) and the engine in a component
-  package, `/opt/strata/components/engine/0.1.73-linux-x86_64-cuda-cuda13/`,
+  package, `/opt/strata/components/engine/0.1.81-linux-x86_64-cuda-cuda13/`,
   which is the JSON's `exe` directory and its `lib_dirs`. With the 0.1.x
   paths (`/opt/strata`, `/opt/strata/.venv/bin/python`,
   `/opt/strata/engine/strata`) the backend dies at launch: **moving a CUDA
