@@ -27,6 +27,8 @@ NVIDIA cards in [Qwen4-35B-A3B](#qwen4-35b-a3b).
 - [Large models on one card: FreeToken and MoE offload](#large-models-on-one-card-freetoken-and-moe-offload)
 - [Flint and Qwen3.8-27B on one RTX 5090](#flint-and-qwen38-27b-on-one-rtx-5090)
 - [Strata: one MoE family across several cards](#strata-one-moe-family-across-several-cards)
+  - [Keeping conversations on an SSD](#keeping-conversations-on-an-ssd-strata)
+  - [Sharing sessions between hosts](#sharing-sessions-between-hosts-kv_share)
 - [Qwen4-35B-A3B](#qwen4-35b-a3b)
 - [Basalt and colibri: MoE engines for one card](#basalt-and-colibri-moe-engines-for-one-card)
 - [Models from viiwork-parrot](#models-from-viiwork-parrot)
@@ -432,6 +434,91 @@ Known gaps, as of 2026-10-05:
   cannot tell the early close from the end: the client's stream ends cleanly
   without a `[DONE]` line. A client that needs to know checks for `[DONE]`.
 
+### Keeping conversations on an SSD (Strata)
+
+Strata parks conversations in host RAM so that a client's next turn reads only
+its new tokens. When that cache is full the oldest conversation leaves it, and
+a restart empties it. Since 0.2.23 at the latest, Strata has a second tier on
+disk: a conversation that leaves RAM is written there and read back when its
+next turn arrives. It is upstream's own, so every Strata image has it, and it
+finds a conversation by the prompt's text: the client sends no session header.
+**viiwork keeps it off unless you ask for it** (since v2.20.0), because it
+wears the drive. To turn it on, put its flags in `args` of the Strata JSON:
+
+```json
+ "--conversation-cache-mib", "65536",
+ "--conversation-cache-slots", "32",
+ "--conversation-spill-dir", "/scratch/strata-spill",
+ "--conversation-spill-mib", "102400",
+ "--conversation-spill-persist",
+ "--conversation-spill-idle-s", "60"
+```
+
+| Flag | What it does | Strata's default |
+|---|---|---|
+| `--conversation-spill-dir` | the folder | `conversation-spill` beside the `packs` folder that `--pack` is in |
+| `--conversation-spill-mib` | the most it may hold; `0` turns the tier off | the smaller of 32 GiB and a quarter of the free disk |
+| `--conversation-spill-persist` | keep it across restarts | off: the folder is removed when the engine ends |
+| `--conversation-spill-idle-s` | with `persist`: after this many seconds without a request, write what is only in RAM, one conversation at a time | 20 |
+
+- **With any of these flags, the JSON decides.** Strata itself has it on
+  without being asked, up to 32 GiB beside the weights when that folder is writable. When
+  `args` has none of the flags, the node starts the backend with a copy of the
+  JSON that adds `"--conversation-spill-mib", "0"`, and logs it; your file is
+  not changed. Strata's own web page keeps its settings beside the file it was
+  started with, so with the copy they last until the next start; write the
+  line yourself to keep them. A node older than v2.20.0 makes no copy: there
+  too, add the line yourself.
+- **Name the folder.** Without `--conversation-spill-dir` it goes beside the
+  weights, and a data folder mounted read-only gets no tier at all.
+- **Keep the RAM cache large.** A conversation that does not fit in
+  `--conversation-cache-mib` is written while the next request waits. With a
+  4 GiB cache, a slow disk and 103k-token conversations (2.4 GB each), turns
+  waited 15 to 33 s although the read itself took 2 to 4 s.
+- **It wears the drive.** Every write is the whole conversation, not what
+  changed: 4.2 GB at 237k tokens for Qwen3.8-Flash-Next at int8 KV.
+  forge-black wrote about 26 GB in its first 80 minutes of logging, all of it
+  idle writes. Use a drive with high write endurance, such as Optane, and leave
+  it off on an ordinary SSD unless the time saved is worth the wear. Without
+  `persist` it writes only what leaves RAM, which is less.
+- **Give each model a folder of its own.** With `persist`, an engine removes
+  the folders other models or settings left in it at start. A changed engine
+  version or setting starts empty.
+- **A restart keeps what was already written.** A stopping engine writes what
+  is left for at most 12 s, so a few long conversations; the idle writes are
+  what saves the rest.
+- **One card per backend.** A layer-split backend does not use the tier.
+- Mount the folder into the container and keep it private: the files are
+  conversations ([security.md](security.md)).
+
+The engine log says what it does: `SSD tier in ...` at start, then `spilled N
+tokens to the SSD tier` and `read N tokens back from the SSD tier`.
+
+Measured with Qwen3.8-Flash-Next IQ3_XXS, four slots, 2026-12-26. All answers
+were right.
+
+| | Read again | From the SSD |
+|---|---:|---:|
+| 26k tokens, next turn, one at a time (RTX 4090, WD SN700 on a busy host) | 10.9 s | 1.2-2.1 s, once 25.5 s behind a slow write |
+| The same, after an engine restart (24k tokens) | about 11 s | 1.6-1.9 s |
+| 26k tokens, four requests at once, 12 conversations | 22.6 s mean, partly reused | 6.6 s mean, 15.7 s longest |
+| Loading alone, 103k tokens | 41 s | 2.0-4.3 s |
+
+| Writing one conversation | WD SN700, host busy | Optane P4800X |
+|---|---:|---:|
+| 103k tokens (2.2-2.4 GB) | 11-33 s | 1.4 s |
+| 237k tokens (4.2 GB) | not measured | 2.8 s |
+
+Reading back from the Optane is not measured yet.
+
+**With `kv_share`** the two work side by side, tested with `v0.2.44-kvx9`: the
+tier keeps a host's own conversations, `kv_share` moves them between hosts. It
+replaces `kv_share.local` for Strata. The session endpoints see only what is in
+RAM: for a conversation that is only on disk, `held` answers 0 and `save` gets
+a 409 until its next turn brings it back. A node saves 2 s after a turn, when
+the conversation is still in RAM, so this rarely matters; when it does, the
+other host reads the prompt cold.
+
 ### Sharing sessions between hosts (kv_share)
 
 A client that sends `X-Session-Affinity` (or `X-Session-Id`) keeps its turns
@@ -547,6 +634,13 @@ a second at 10 GbE, which moved only 2-3 points of switches from partly warm
 to warm. What mattered was the conversation cache: at 16 GiB / 8
 conversations Strata evicted imported copies before their session came
 back (17% cold); at 64 GiB / 32, under 2%.
+
+**`v0.2.44-kvx9` on a second engine process** (one RTX 4090, 2026-12-26,
+Qwen3.8-Flash-Next, a 26k-token conversation): saved in 1.9 s (632 MB),
+imported by a fresh process with an empty cache in 0.9-1.1 s, and its next turn
+answered in 0.4 s with 25,947 of 25,970 tokens reused, against 10.6 s cold.
+Both processes ran on one host one after the other, so the network path of this
+version is not tested yet.
 
 **An evicted copy is imported again** (v2.11.1). The conversation cache
 evicts oldest first and does not say which conversation went, so a node
@@ -759,7 +853,10 @@ down to 4 GB free while it loaded. With it the experts are read from the GGUF
 in place, through the page cache all backends share (2 GB per backend after
 loading). The n-gram table (`--ple-gguf`, 11 GB) is locked in RAM and shared
 the same way. Each backend also parks conversations in host RAM, up to 8 GiB
-by default; `--conversation-cache-mib` caps it per backend.
+by default; `--conversation-cache-mib` caps it per backend. What leaves that
+cache can go to disk instead of being dropped
+([Keeping conversations on an SSD](#keeping-conversations-on-an-ssd-strata)),
+on a backend with one card.
 
 Served under nodes on 2026-12-05 (Strata 0.2.28, the files prepared with the
 PR's tools):

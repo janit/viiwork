@@ -61,6 +61,13 @@ only.
 prompt, kept as files in `kv_share.dir` and `slot_save_path` on every member of
 its group. See [models.md](models.md#sharing-sessions-between-hosts-kv_share).
 
+**So is Strata's disk cache.** Strata writes the conversations its RAM cache
+drops to a folder, unencrypted (files are mode 0600), when the JSON asks for
+it; nodes before v2.20.0 leave Strata's own default on, beside the model's pack. With `--conversation-spill-persist` they stay there after the
+engine stops, until the size cap or a longer copy replaces them. Delete the
+folder when a host is retired. See
+[models.md](models.md#keeping-conversations-on-an-ssd-strata).
+
 Mesh headers are stripped from every incoming request right after verification,
 so no client can smuggle a forwarding claim through and no engine ever sees one.
 

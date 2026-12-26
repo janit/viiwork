@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/janit/viiwork/v2/internal/engine"
@@ -38,10 +39,13 @@ var (
 	_ engine.WarmUpper           = (*Engine)(nil)
 )
 
-// Engine holds no per-backend state: one is registered from init and shared
-// by every model on the node.
+// Engine is registered once from init and shared by every model on the node.
+// Its only state is where the backends' JSON copies go (diskcache.go).
 type Engine struct {
 	client *http.Client
+
+	mu     sync.Mutex
+	copies string // directory of the copies, "" until the first one
 }
 
 func New() *Engine {
@@ -135,7 +139,7 @@ func (e *Engine) Command(s engine.Spec) (engine.Command, error) {
 
 	args := []string{
 		"-m", "serve.server", "--engine", "strata",
-		"--config", s.Path,
+		"--config", e.configFor(s.Path, s.Port),
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(s.Port),
 		"--gpu", gpuList(s),

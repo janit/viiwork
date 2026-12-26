@@ -1,5 +1,101 @@
 # Changelog
 
+## v2.20.0
+
+Three new engines, every engine viiwork ships on its newest release, and the
+Messages API working with stricter models. This is beta1 to beta3 as one
+release: the sections below describe each part. New since beta3: Strata's disk
+cache is off by default. A node's `viiwork.yaml` needs no edit. **A Strata
+model does need one**: its JSON must name the new engine directory.
+
+**New since v2.19.1**
+
+- **Engine `remote`**: a model served by an OpenAI-compatible server that is
+  not a node, such as a rented GPU or a hosted API, published and routed like
+  any other model (docs/remote.md).
+- **Engine `basalt`**: `basalt serve`, for NVIDIA Blackwell cards (RTX 50
+  series) only.
+- **Engine `colibri`**: `coli serve`, with experts spread over card, RAM and
+  disk. It was the slowest engine in our trials.
+- **The Messages API** (`/v1/messages`, for Claude Code) now sends
+  conversations that strict chat templates accept, such as Mistral 5 Nano's.
+- **Release notes** are the version's section of this changelog.
+
+**Engines, and what each has done with a model**
+
+| Engine | v2.19.1 | v2.20.0 | Tested |
+|---|---|---|---|
+| Strata, gfx906 | 0.2.29 | 0.2.44 | serving on Radeon VII, and 30 minutes under load |
+| Strata, NVIDIA | 0.2.29 | 0.2.44 | upstream's image, on an RTX 4090 |
+| Strata, NVIDIA with kv_share | 0.2.29 | 0.2.44 | serves Qwen3.8-Flash-Next on an RTX 5090; a saved session loaded into a fresh engine on an RTX 4090. **Sharing between two hosts is not tested** |
+| llama.cpp | b12973 | b13709 | NVIDIA and gfx906 |
+| vLLM | 0.32.0 | 0.36.0 | Granite 4.2 8B on two RTX 4090s, 10 minutes under load |
+| Basalt | new | 0.11.0 | 0.10.0 on an RTX 5090. **0.11.0 is built only** |
+| colibri | new | 2.4.0 | NVIDIA |
+| FreeToken | 0.2.5 | 0.2.5 | unchanged |
+
+**Upgrading a Strata host**
+
+- `exe` and `lib_dirs` in the model's JSON name an engine directory:
+  `0.1.94-linux-x86_64-cuda-cuda13` for upstream's image, and
+  `0.1.96-linux-x86_64-cuda-cuda13` for the kv_share (kvx) image.
+- An older JSON may name `/opt/strata/data/expert-profile.bin`. That file is
+  now `/opt/strata/terminal/data/expert-profile.bin`, and a model that names
+  the old path exits while loading.
+- The engine version is part of a saved session's fingerprint. Move all hosts
+  of a kv_share group together; the group starts with an empty cache.
+
+**Strata's disk cache**
+
+- **Strata's disk cache for conversations is off unless you ask for it.**
+  Strata turns it on by itself, up to 32 GiB beside the model's pack, and every
+  write is a whole conversation (4.2 GB at 237k tokens), which wears an
+  ordinary SSD. A node now starts a backend whose JSON has none of the
+  `--conversation-spill-*` flags with that cache off, through a copy of the
+  JSON, and logs it. **To keep it, name it in the JSON's `args`**, for example
+  `"--conversation-spill-dir", "/scratch/strata-spill"`. A JSON with any of the
+  flags is used unchanged, as is one whose engine does not know them.
+- **The disk cache is documented** (docs/models.md, "Keeping conversations on
+  an SSD"). On a WD SN700, a 26k-token conversation that had left RAM usually
+  came back in 1-2 s instead of 11 s, also after a restart with
+  `--conversation-spill-persist`. For Strata it replaces `kv_share.local`.
+- A disk cache smaller than the conversations held in RAM can rewrite them for
+  as long as the engine is idle (upstream, open: Strata #11822). With
+  `--conversation-spill-persist`, make it larger than the RAM cache.
+- **Speed against 0.2.13** (Qwen3.8-Flash-Next, the same RTX 4090, two runs):
+  0.2.13 kvx one request 132-156 tok/s and four at once 173-188 in total;
+  0.2.44 upstream 142-163 and 190-211; 0.2.44 kvx (one run) 132-154 and
+  194-219. The host was busy with builds, so read this as no slower.
+
+**Tested on Radeon VII with the beta3 build, 2026-12-26**
+
+- **30 minutes under load on one node**, Granite 4.2 8B on llama.cpp beside
+  Qwen3.8-Flash-Next on Strata: 166 answers, all correct, and no backend
+  restarted. 46 more requests were refused with a 429, as intended, because
+  two clients shared a model with one slot.
+- **The prompt-reading check left open in beta1 is closed.** Granite reads a
+  12k prompt at 402 tok/s on b13709 against 397 on b12973, on the same card.
+  Qwen4-35B-A3B reads 27k tokens at 942 tok/s, against 712 before.
+- **Strata 0.2.44**, two cards per backend: Qwen4-35B-A3B generates 54-55
+  tok/s and reads 27k tokens at 1,050 tok/s and 64k at 1,149.
+  Qwen3.8-Flash-Next on five cards generates 31 tok/s and reads 27k at 633.
+- **The disk cache default**, with this version's code: Qwen3.8-Flash-Next split
+  over five cards started with the cache off, answered correctly and wrote no
+  cache files.
+
+**vLLM 0.36.0 on two RTX 4090s, 2026-12-26**
+
+Granite 4.2 8B (bfloat16), one backend per card, 8 slots of 24,576, under a
+node: 53 tok/s for one request, 208 for four at once, and a 20k prompt read at
+6,363 tok/s. A tool call and a file edit were right. In 10 minutes with twelve
+clients it answered 373 requests, 370 correctly; the other three ran to the
+length limit. No request failed and no backend restarted.
+
+**Known gaps**
+
+- A kv_share group of two hosts has not been run on Strata 0.2.44.
+- Basalt 0.11.0 has not served a model.
+
 ## v2.20.0-beta3
 
 Every engine viiwork ships moves to its newest release. viiwork's own code,

@@ -94,6 +94,11 @@ has loaded before the node sends it work. It shows as phase `warming up`.
 Engine tuning stays in the JSON's `args`, where upstream puts it. See
 [models.md](models.md#strata-one-moe-family-across-several-cards).
 
+Strata can also keep parked conversations on a disk, through flags in the
+JSON's `args` (`--conversation-spill-dir` and others). Without any of them the
+node turns that cache off, which Strata alone would have on: see
+[models.md](models.md#keeping-conversations-on-an-ssd-strata).
+
 `strata.kv_share` (off unless written) shares a model's client sessions
 between the members of a group, so that a turn that spills to another host
 resumes from the conversation instead of prefilling it again:
@@ -177,6 +182,11 @@ within what is left of 80 s after its requests have drained (at least
         saves: lazy
         save_dir: /var/lib/viiwork/slots/qwen
 ```
+
+For Strata, prefer the engine's own disk cache to `local: true`
+([models.md](models.md#keeping-conversations-on-an-ssd-strata)): it needs no
+session header and no fork build. `local` remains the way to do it for
+llama.cpp.
 
 **For `engine: hybrid`, `path` is not a weights file.** It is the model's rule
 program — a YAML document of ordered steps over other models on the mesh, the

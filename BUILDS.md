@@ -315,6 +315,10 @@ What an operator will not guess, for either image:
   Backends of one model share that file; two loaded used 36 GB of host RAM.
 - Strata wants `ipc: host` and `ulimits.memlock: -1`; the compose example sets
   both.
+- **Strata can cache conversations on disk.** The node keeps that off unless
+  the JSON asks for it. To use it, mount a fast drive that takes much writing
+  and name it with `--conversation-spill-dir`
+  ([docs/models.md](docs/models.md#keeping-conversations-on-an-ssd-strata)).
 
 `docker/compose.strata.yaml` is a whole gfx906 node on this image.
 

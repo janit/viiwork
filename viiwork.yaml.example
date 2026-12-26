@@ -178,6 +178,8 @@ models:
   #     # and the JSON's exe and lib_dirs differ too
   #     # (docs/models.md#strata-one-moe-family-across-several-cards).
   #     warmup: 30s            # default; the wait between loaded and the first request (0s: none)
+  #     # Conversations kept on an SSD: off unless the JSON's args ask for it
+  #     # (docs/models.md#keeping-conversations-on-an-ssd-strata).
   #     # Session sharing (docs/models.md#sharing-sessions-between-hosts-kv_share):
   #     # after a session's turn the conversation is saved and sent, as a delta,
   #     # to the member the session would spill to, which imports it before a

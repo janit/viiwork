@@ -469,7 +469,9 @@ backpressure, not as a retry-immediately signal.
 turns go to the same host and backend while that host is among the fastest
 with a free slot, from whichever node they enter. That is what lets a long
 conversation reuse the engine's prompt cache instead of reading the whole
-history again on another machine.
+history again on another machine. It is also what `kv_share` needs to move a
+conversation between hosts. Few clients send it unasked: pi does when a
+provider in its `models.json` has `"compat": {"sendSessionAffinityHeaders": true}`.
 
 **Pinning a host.** `?host=<hostname>` on any of the three inference endpoints
 narrows routing to one machine — `POST /v1/chat/completions?host=node-b`. Absent
