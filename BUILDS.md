@@ -62,7 +62,7 @@ docker build --build-arg LLAMA_CPP_VERSION=<tag> -f docker/Dockerfile.rocm -t vi
 ## `docker/Dockerfile.vllm`
 
 The binary dropped into vLLM's own published image, `vllm/vllm-openai`, pinned
-by `VLLM_VERSION` (currently `v0.35.0`). Nothing is rebuilt: that image already
+by `VLLM_VERSION` (currently `v0.36.0`). Nothing is rebuilt: that image already
 carries a matched torch, CUDA and kernel set, and rebuilding the stack is how
 you end up with a torch that disagrees with the driver.
 
@@ -185,7 +185,7 @@ installed release resolves to the published
 ## `docker/Dockerfile.strata` and `docker/Dockerfile.strata-cuda`
 
 [Strata](https://github.com/Niko1221/Strata) at the tag `STRATA_VERSION` pins in
-`docker/pins.env` (currently `v0.2.29`), with `viiwork` added. Two files rather
+`docker/pins.env` (currently `v0.2.44`), with `viiwork` added. Two files rather
 than one with a build argument, because the gfx906 image compiles the engine
 and the CUDA image does not, and the two lay Strata out differently: the
 model's block and the JSON name different paths on each
@@ -207,9 +207,13 @@ has the table).
   `/opt/strata` up to v0.2.15). Upstream's Terminal and engine packages are
   release archives this build does not make; the system Python with
   `terminal/requirements.txt` runs the server.
-- **One patch at v0.2.29**, `docker/strata/gfx906-v0.2.29.patch`: v0.2.28's,
-  plus aliases for `cudaMemset2DAsync` (`src/core/session.cpp`) and
-  `cudaDevAttrIntegrated` (`src/kernels/cuda/qsa_select.cu`), new in 0.2.29; HIP
+- **One patch at v0.2.44**, `docker/strata/gfx906-v0.2.44.patch`. Upstream has
+  taken over the deferred-GDN and hipBLASLt guards earlier patches carried.
+  Left are the exclusion of the R9700 (gfx1201) prefill GEMM
+  (`prefill/gemm.cu`, `prefill/gemm_r9700.inc`); one guard in
+  `src/core/dflash2.cpp` that takes the HIP branch on gfx906 too; aliases for
+  `cudaMemset2DAsync` (`src/core/session.cpp`) and
+  `cudaDevAttrIntegrated` (`src/kernels/cuda/qsa_select.cu`); HIP
   aliases in `strata_hip.h` for `cudaDeviceGetP2PAttribute`,
   `cudaDevP2PAttrNativeAtomicSupported` and `cudaDeviceGetPCIBusId`, which
   `src/core/peer_experts.cpp` (new after 0.2.18) calls, and for
@@ -265,7 +269,7 @@ has the table).
 
 **`Dockerfile.strata-cuda` sits on upstream's CUDA image of the pin.**
 `STRATA_CUDA_IMAGE` names upstream's `ghcr.io/niko1221/strata:<version>-cuda13`
-by digest when it exists, as it does for v0.2.29; at v0.2.28 it did not
+by digest when it exists, as it does for v0.2.44; at v0.2.28 it did not
 (2026-12-05), and the pin was the local `strata-cuda-base:0.2.28` (below). The image's
 `/opt/strata/terminal/COMMIT` is normally `STRATA_COMMIT` (0.2.23's upstream
 image read `199989c`, a build upstream had not published). `viiwork` is
@@ -280,14 +284,14 @@ archive must also be `STRATA_CUDA_ENGINE_SHA256`) and the feed's shape engines
 beside it (hy4, inkling2, ling32 and q4_lite, the last also checked against
 `STRATA_CUDA_Q4_LITE_SHA256`), builds with upstream's `tools/docker/build.sh`,
 and checks the image's `COMMIT`. Qwen4-35B-A3B runs on the q4_lite package,
-`/opt/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13/` (0.1.74 at v0.2.28).
+`/opt/strata/components/shapes/q4_lite/engine/0.1.94-linux-x86_64-cuda-cuda13/`.
 
 - **cuda13 needs NVIDIA driver 580 or newer.** Its engine is built for sm_75,
   86, 89 and 120 plus PTX: RTX 20 to 50 and the A4000.
 - **The layout is upstream's 0.2 one**: the server and its Python in the
   Terminal (`strata: {dir: /opt/strata/terminal, python:
   /opt/strata/terminal/python/bin/python3}`) and the engine in a component
-  package, `/opt/strata/components/engine/0.1.81-linux-x86_64-cuda-cuda13/`,
+  package, `/opt/strata/components/engine/0.1.94-linux-x86_64-cuda-cuda13/`,
   which is the JSON's `exe` directory and its `lib_dirs`. With the 0.1.x
   paths (`/opt/strata`, `/opt/strata/.venv/bin/python`,
   `/opt/strata/engine/strata`) the backend dies at launch: **moving a CUDA

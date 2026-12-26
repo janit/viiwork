@@ -25,8 +25,8 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
 
 FROM nvidia/cuda:${CUDA_TAG}-devel-ubuntu24.04 AS basalt-build
-ARG BASALT_VERSION=v0.10.0
-ARG BASALT_COMMIT=a4cfc94f798402d9895a55a68fdd3fafcc6ec429
+ARG BASALT_VERSION=v0.11.0
+ARG BASALT_COMMIT=14a54d72362ff3c92d15acc19fd3054cf20bc3b6
 ARG BASALT_MODELS="qwen4exp;mistral5"
 ARG JOBS=16
 RUN apt-get update \

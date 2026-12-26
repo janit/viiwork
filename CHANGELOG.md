@@ -1,5 +1,108 @@
 # Changelog
 
+## v2.20.0-beta3
+
+Every engine viiwork ships moves to its newest release. viiwork's own code,
+API and configuration keys are unchanged since v2.20.0-beta2, so a node's
+`viiwork.yaml` needs no edit. **A Strata model does need one**: its JSON must
+name the new engine directory (below).
+
+| Engine | Was | Now | Has it served a model? |
+|---|---|---|---|
+| Strata, NVIDIA | 0.2.36 | 0.2.44 | upstream's image, Muse Glimmer 1.5 on an RTX 4090 |
+| Strata, gfx906 | 0.2.36 | 0.2.44 | 0.2.42 yes, on gb5; 0.2.44 is built only |
+| Strata, NVIDIA with kv_share | 0.2.36 | 0.2.44 | no, built only |
+| llama.cpp | b13537 | b13709 | yes, NVIDIA and gfx906 |
+| vLLM | 0.35.0 | 0.36.0 | no, built only |
+| Basalt | 0.10.0 | 0.11.0 | no, built only |
+| FreeToken, colibri | 0.2.5, 2.4.0 | unchanged | already the newest releases |
+
+**Upgrading a Strata host**
+
+- `exe` and `lib_dirs` in the model's JSON name an engine directory:
+  `0.1.94-linux-x86_64-cuda-cuda13` for upstream's image, and
+  `0.1.96-linux-x86_64-cuda-cuda13` for the kv_share (kvx) image.
+- The engine version is part of a saved session's fingerprint. Move all hosts
+  of a kv_share group together; the group starts with an empty cache.
+
+**Engines**
+
+- **Strata v0.2.44** (464a7bde), one step past the v0.2.42 described below.
+  0.2.43 added a Hy4.1-Flash GGUF engine and 0.2.44 made NemoChonk (Mistral 5
+  Nano) faster; the main and q4_lite engines, which run Qwen3.8-Flash-Next and
+  Qwen4-35B-A3B, are still upstream's 0.1.94 packages. The gfx906 patch and
+  the kvx overlay applied unchanged (janit/Strata 34ebe308, tag
+  `v0.2.44-kvx9`, tests 243 + 119 + 27).
+  The kvx image is built with `BUILD_HY4=0`: 0.2.44's Hy4 engine does not
+  compile for sm_86, 89 and 120 (ptxas, too much shared memory).
+- **llama.cpp b13709** (was b13537), the newest build with `server-cuda` and
+  `server-vulkan` images. No flag the engine passes was dropped, and the saved
+  slot format is the same. New flags: `--kv-offload-dir`, `--prompt-hints`.
+  llama.cpp now reads `/etc/llama/config.ini` instead of
+  `/etc/llama.cpp/config.ini`. `--prompt-hints` is on by default.
+- **vLLM v0.36.0** (was v0.35.0) and **Basalt v0.11.0** (was v0.10.0; Mistral 5
+  Nano decodes about 40% faster on one card by upstream's numbers).
+
+**Measured with these versions, 2026-12-26** (docs/models.md)
+
+- **Muse Glimmer 1.5 30B on one RTX 4090**: Strata 0.2.44 is fastest for one
+  user (173-184 tok/s of new code, 368 editing a file), llama.cpp b13709 reaches
+  139-161 and 266, and serves four requests at once better (270 against 200
+  tok/s in total). All solved 6 of 6 coding problems.
+- **Mistral 5 Nano on five Radeon VIIs**: llama.cpp b13709 with the model's MTP
+  helper gives 34 tok/s of new code and 46 editing a file. A 9k prompt reads at
+  333 tok/s and a 60k one at 199 (5 minutes), but past 100k tokens reading
+  falls to about 80 tok/s, so very long prompts are not practical on these
+  cards.
+- **chonk.cpp v2.4.2** (a llama.cpp fork that the `llamacpp` engine runs
+  through `binary`; not an image of ours) serves Mistral 5 Nano on forge-white,
+  one RTX 5090, 4 slots of 262,144. Average of two runs against v1.2.2: code
+  126 tok/s (was 92), prose 104 (84), a 45k prompt at 3,990 tok/s (3,040), four
+  requests at once 149 tok/s in total (95). A 200k-token needle was found. It
+  crashed with Glimmer's dflash helper at `--spec-draft-n-max 8` and four
+  requests at once; the default of 3 was stable.
+
+**Known gaps**
+
+- The prompt-reading speed of Qwen4 on gfx906 with llama.cpp b13709 is not
+  measured.
+- Basalt needs a Blackwell card (RTX 50 series).
+
+**Strata v0.2.42, the step before**
+
+- **Strata v0.2.42** (was v0.2.36; commit 64056e7d). The CUDA image is
+  upstream's `0.2.42-cuda13` by digest, with engine and q4_lite packages
+  0.1.94. New since 0.2.36: a faster Qwen4-35B-A3B engine with crash fixes,
+  Muse-Glimmer 1.5 30B, DeepSeek-V4.1-Flash-1214 and more NemoChonk builds.
+  - **kv-export moved with it**: the janit/Strata `kvx` overlay is at BASE
+    v0.2.42 (bd0b901b, tag `v0.2.42-kvx8`). Upstream still has no session endpoints. Its `SAVE`
+    and `RESTORE` now accept `--peer-device`; the overlay's `SAVEC`, `SAVEX`
+    and `IMPORT` still refuse it. Overlay tests 243 + 119 + 27.
+  - **A host's Strata JSON must name the new engine directory**,
+    `0.1.94-linux-x86_64-cuda-cuda13`, in `exe` and `lib_dirs`. Upstream's
+    image and the kvx image use the same name again (at 0.2.36 they were
+    0.1.84 and 0.1.87).
+  - The engine version is part of the session fingerprint, so a kv_share
+    group must move all its hosts together, and starts with an empty cache.
+  - **The gfx906 patch is smaller** (`docker/strata/gfx906-v0.2.42.patch`):
+    upstream took over the deferred-GDN and hipBLASLt guards. The HIP aliases
+    and the R9700 prefill exclusion remain, and one new guard in
+    `dflash2.cpp` takes the HIP branch on gfx906 too.
+  - **gfx906 tested on gb5, 2026-12-25** (off-mesh, five backends of two
+    cards, Qwen4-35B-A3B Q4_K_S, production's own flags): against 0.2.32 the
+    same day, one request reads a 16k prompt at 903 tok/s (was 705) and a 64k
+    one at 1,039 (was 856); generation is about the same (57-59 tok/s, was
+    58-68). Five 16k prompts at once took 40.5 and 33.9 s (was 41.5). A
+    174k-token needle was found, no backend respawned. On one card a 19.6k
+    session was saved, and imported after an engine restart: 3.9 s for the
+    turn, 48.1 s cold. Import on a second host was not tested.
+  - **gb5 serves it since 2026-12-26** (image tag `...-kvx8-layered`: this
+    build's `/opt/strata` and `viiwork` over the 0.2.32 image, same ROCm).
+  - **Images built on teddy, 2026-12-25**; the CUDA ones have not served a
+    model yet and are not deployed: `strata-cuda:v0.2.42-kvx8` (kvx with the q4_lite shape,
+    sm 86/89/120), `viiwork-strata-cuda:v2.20.0-beta3-kvx0.2.42` and
+    `viiwork-strata:v2.20.0-beta3-strata0.2.42-kvx8` (gfx906, both shapes).
+
 ## v2.20.0-beta2
 
 - **The Messages API translates into a conversation strict chat templates

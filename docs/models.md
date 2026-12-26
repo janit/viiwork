@@ -326,17 +326,18 @@ models:
   upstream's ready-made image) lay Strata out differently, and the model's block and
   the JSON must name what is in the image they run on:
 
-  | | `viiwork-strata` (gfx906, Strata 0.2.29) | `viiwork-strata-cuda` (Strata 0.2.29) |
+  | | `viiwork-strata` (gfx906, Strata 0.2.44) | `viiwork-strata-cuda` (Strata 0.2.44) |
   |---|---|---|
   | `strata.dir` | `/opt/strata/terminal` | `/opt/strata/terminal` |
   | `strata.python` | `python3` (default) | `/opt/strata/terminal/python/bin/python3` |
-  | JSON `"exe"` | `/opt/strata/build-906/strata` | `/opt/strata/components/engine/0.1.84-linux-x86_64-cuda-cuda13/strata` |
+  | JSON `"exe"` | `/opt/strata/build-906/strata` | `/opt/strata/components/engine/0.1.94-linux-x86_64-cuda-cuda13/strata` |
   | JSON `"cwd"` | `/opt/strata/terminal` | `/opt/strata/terminal` |
-  | JSON `"lib_dirs"` | — | `["/opt/strata/components/engine/0.1.84-linux-x86_64-cuda-cuda13"]` |
+  | JSON `"lib_dirs"` | — | `["/opt/strata/components/engine/0.1.94-linux-x86_64-cuda-cuda13"]` |
   | expert profile | `/opt/strata/terminal/data/expert-profile.bin` | `/opt/strata/terminal/data/expert-profile.bin` |
 
-  The engine directory is named for the engine package's version (0.1.73 in
-  Strata 0.2.28 and 0.2.29; the kv_share fork's `v0.2.29-kvx5` build is 0.1.77). With another image's
+  The engine directory is named for the engine package's version (0.1.94 in
+  upstream's image of Strata 0.2.42 to 0.2.44; 0.1.96 in the kv_share fork's
+  `v0.2.44-kvx9`, which names it for its own tree). With another image's
   paths the backend dies at launch. The gfx906 image's `dir`, `cwd` and
   profile were under `/opt/strata` up to Strata 0.2.15 (viiwork v2.13.0 and
   earlier), before upstream moved the server into `terminal/`. The CUDA
@@ -484,7 +485,7 @@ that host is full, the turn spills to the next one and pays a cold prefill:
 
 Requirements: a janit/Strata kv-export build, which nothing checks, so on
 another build no session is shared and nothing says so (upstream Strata plus the session save, import and delta endpoints, which
-upstream lacks; `v0.2.29-kvx5` on Strata 0.2.29 is current (`v0.2.28-kvx4` before it), and `v0.2.6-kvx2`
+upstream lacks; `v0.2.44-kvx9` on Strata 0.2.44 is current (`v0.2.42-kvx8` before it), and `v0.2.6-kvx2`
 the oldest that lets the node re-import an evicted copy reliably). Refused at start when
 unmet: `"slot_save_path"` in the JSON at a path the
 node reads and writes (in the Docker image the node and the engine share the
@@ -496,24 +497,28 @@ tmpfs was slower (1.12 s against 0.68 s). Members of a group must load the
 same model files with the same JSON: Strata checks both fingerprints and
 refuses anything else on import.
 
-**Qwen4-35B-A3B shares sessions from `v0.2.28-kvx4`** (`v0.2.29-kvx5` today). Its engine is a shape
+**Qwen4-35B-A3B shares sessions from `v0.2.28-kvx4`** (`v0.2.44-kvx9` today). Its engine is a shape
 engine (`-DSTRATA_GEOMETRY=q4_lite`), which upstream ships only as the signed
 `strata-q4-lite` package, built from the unpatched tree: that package has no
 session endpoints, so a Qwen4 model on it shares nothing. The fork builds the
 patched tree a second time for the shape:
 
 ```sh
-./build.sh v0.2.29 --shape q4_lite --tag strata-cuda:v0.2.29-kvx5   # janit/Strata, branch kvx
+./build.sh v0.2.44 --build-arg BUILD_HY4=0 --shape q4_lite --tag strata-cuda:v0.2.44-kvx9   # janit/Strata, branch kvx
 ```
 
+(`BUILD_HY4=0` because the Hy4 engine of 0.2.44 does not compile for sm_86, 89
+and 120: ptxas refuses two kernels that ask for more shared memory than a
+block may have. The fork's image therefore has no Hy4 engine; upstream's does.)
+
 and the image carries it beside the default engine, so the Qwen4 JSON names
-the image's own package. At 0.2.29 the fork's package and the feed's are both
-named 0.1.77 (at 0.2.28 they were 0.1.75.0 and 0.1.74), so the path no longer
-tells them apart: the image does, and only the fork's image saves sessions.
+the image's own package. At 0.2.44 the fork's package is named 0.1.96 and the
+feed's 0.1.94 (at 0.2.42 both were 0.1.94); only the fork's image saves
+sessions.
 
 ```json
- "exe": "/opt/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13/strata",
- "lib_dirs": ["/opt/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13"],
+ "exe": "/opt/strata/components/shapes/q4_lite/engine/0.1.96-linux-x86_64-cuda-cuda13/strata",
+ "lib_dirs": ["/opt/strata/components/shapes/q4_lite/engine/0.1.96-linux-x86_64-cuda-cuda13"],
  "slot_save_path": "/k/sessions"
 ```
 
@@ -529,8 +534,8 @@ times that beside other prefills.
 
 **The fork's image has the 0.2 layout** of the CUDA image (the table under
 [Strata](#strata-one-moe-family-across-several-cards)), with its own engine package: the JSON's `"exe"` is
-`/opt/strata/components/engine/0.1.77-linux-x86_64-cuda-cuda13/strata` on
-`v0.2.29-kvx5` (`0.1.75.0` on `v0.2.28-kvx4`, `0.1.51` on `v0.2.6-kvx1` to `-kvx2`, `0.1.48.1` on the older `v0.2.3.1-kvx1`), and `"lib_dirs"`
+`/opt/strata/components/engine/0.1.96-linux-x86_64-cuda-cuda13/strata` on
+`v0.2.44-kvx9` (`0.1.94` on `v0.2.42-kvx8`, `0.1.87` on `v0.2.36-kvx7`, `0.1.77` on `v0.2.29-kvx5`, `0.1.75.0` on `v0.2.28-kvx4`, `0.1.51` on `v0.2.6-kvx1` to `-kvx2`, `0.1.48.1` on the older `v0.2.3.1-kvx1`), and `"lib_dirs"`
 names that same directory (its `libcublas`, `libcudart` and
 `libstrata_kq`). forge-white (one RTX 5090) has served this way since
 v2.11.0-beta1, and forge-black beside it since 2026-10-25.
@@ -582,7 +587,7 @@ second shard is the n-gram table alone (10.7 GiB, IQ4_NL).
 
 | Engine | Runs it | How |
 |---|---|---|
-| `llamacpp` | yes, b12969 or later | the pin, b13537 |
+| `llamacpp` | yes, b12969 or later | the pin, b13709 |
 | `strata` | yes, since Strata 0.2.26 | the release's `q4_lite` engine: `/opt/strata/build-906-q4` (gfx906), the `q4_lite` shape package (CUDA) |
 | `freetoken` | no | not in a release (FreeToken PRs #980 and #981 are open) |
 | `vllm` | not in the pinned image | upstream publishes a separate `vllm/vllm-openai:qwen4` image |
@@ -671,11 +676,11 @@ server, `/opt/strata/terminal`, is the same for every model:
 
 | | `viiwork-strata` (gfx906) | `viiwork-strata-cuda` |
 |---|---|---|
-| JSON `"exe"` | `/opt/strata/build-906-q4/strata` | `/opt/strata/components/shapes/q4_lite/engine/0.1.77-linux-x86_64-cuda-cuda13/strata` |
+| JSON `"exe"` | `/opt/strata/build-906-q4/strata` | `/opt/strata/components/shapes/q4_lite/engine/0.1.94-linux-x86_64-cuda-cuda13/strata` |
 | JSON `"lib_dirs"` | `[]` | that engine directory |
 
 A CUDA host in a kv_share group runs the fork's image instead, whose q4_lite
-engine (`0.1.77` at 0.2.29) saves sessions; the gfx906 image applies the same
+engine (`0.1.96` at 0.2.44) saves sessions; the gfx906 image applies the same
 patch since v2.18.1, so its `build-906-q4` engine saves sessions too ([Sharing sessions between
 hosts](#sharing-sessions-between-hosts-kv_share)).
 
@@ -791,7 +796,7 @@ experts bigger than the card":
   cannot be one of a backend's cards). `path` is a `.basalt` pack, one file
   with the weights, tokenizer, template, drafter and vision projector,
   published per model (Hugging Face `jesdga/*-Basalt`), not a GGUF. Experts
-  that do not fit on the card live in host RAM. The image pins v0.10.0 and
+  that do not fit on the card live in host RAM. The image pins v0.11.0 and
   builds the Qwen4 and Mistral 5 shapes (`make docker-basalt`).
 - **`colibri`** runs `coli serve` ([JustVugg/colibri](https://github.com/JustVugg/colibri)),
   a C engine that keeps hot experts on the card, warm ones in RAM and cold
@@ -828,6 +833,41 @@ pace on Basalt.
 colibri was slower than every incumbent on both an RTX 5090 and an RTX 4070
 Super, and its tool calls were unreliable on the 5090 (50-80% well formed;
 10/10 on the 4070). Its case is hardware the others do not run on.
+
+## Muse Glimmer 1.5 30B on one RTX 4090
+
+Measured 2026-12-26 on grizzly, one engine at a time, `reasoning_effort: low`,
+131,072 tokens of context, with the model's dflash helper. The file is
+Unsloth's UD-Q4_K_XL (15.7 GB) unless noted. Tokens per second:
+
+| Engine | New code | File edit | Reading 20k | Four at once, total |
+|---|---|---|---|---|
+| Strata 0.2.44, ISTA IQ3_S (13.4 GB) | 173-184 | 368 | 4,120 | 200 (`--parallel 4`) |
+| Strata 0.2.44 | 165-180 | 291 | 3,876 | 179 (`--parallel 4`) |
+| chonk.cpp v2.4.2 | 131-135 | 164 | 3,239 | 297 |
+| chonk.cpp v2.4.2, `--spec-draft-n-max 8` | 147-172 | 291 | 3,241 | crashed |
+| llama.cpp b13709 | 125-127 | 154 | 3,279 | 270 |
+| llama.cpp b13709, `--spec-draft-n-max 8` | 139-161 | 266 | 3,283 | 255 |
+| llama.cpp b13709, no helper | 55 | 55 | 3,385 | 182 |
+
+Every engine edited the file correctly, made a correct tool call and, unless it
+crashed first, solved 6 of 6 coding problems. The Strata rows' first three
+columns are with `--parallel 1`; `--parallel 4` reads prompts at about 2,400.
+At 20k tokens of random words llama.cpp and chonk.cpp thought in circles until
+the 4,000-token limit instead of answering; both answered the same question
+at 100k. Strata caps thinking and answered at 20k. Basalt has a Glimmer pack but
+needs a Blackwell card.
+
+## Mistral 5 Nano on Radeon VII
+
+Measured 2026-12-26 on gb5: Q8_0-MXFP4 (53 GB), llama.cpp b13709 built for
+gfx906, five cards, MTP helper (`--spec-type draft-mtp`, n-max 2), 2 slots of
+262,144. New code 34 tok/s, file edit 46, a 9k prompt at 333, four at once 39 in
+total. Use `-ub 512`: with 2048 the first load at this context died. A
+60k-token prompt took 5 minutes (199 tok/s) and its needle was found. A
+200k-token prompt did not finish in 25 minutes (about 80 tok/s past 100k), so
+the full context is configured but not usable in practice. chonk.cpp v2.4.2's
+Vulkan build ran the same model at 6-18 tok/s.
 
 ## Models from viiwork-parrot
 

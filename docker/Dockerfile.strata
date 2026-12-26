@@ -5,18 +5,14 @@
 #
 # AMD's ROCm no longer ships gfx906 libraries, so the base is the community
 # image upstream itself documents (docs/AMD_HIP.md, "gfx906").
-# docker/strata/gfx906-<version>.patch carries what v0.2.36 needs to compile
-# (the v0.2.32 patch, re-cut for moved context in gemm.cu):
-# 0.2.32's R9700 (gfx1201) prefill GEMM is left out of a gfx906 build
-# (prefill/gemm_r9700.inc is included before the cuda* aliases exist, so it
-# would not compile, and it is gfx1201-only anyway), and Gemm::bf16_out calls
-# try_hipblaslt_bf16_out only under STRATA_HIPBLASLT_AVAILABLE, the guard of
-# its definition (gfx906 has no hipBLASLt); two HIP aliases since v0.2.28
-# (cudaMemset2DAsync for src/core/session.cpp, cudaDevAttrIntegrated for
-# src/kernels/cuda/qsa_select.cu); STRATA_HIP_GFX906 added to the deferred-GDN
-# guards (session.cpp, and verify.cpp's batch path), which exclude
-# STRATA_USE_HIP but not gfx906, so their kernels went unlinked (0.2.32 added
-# the gfx906 exclusion to the other guards 0.2.29 needed patched); and
+# docker/strata/gfx906-<version>.patch carries what v0.2.44 needs to compile (v0.2.42's, unchanged).
+# Upstream has taken over the deferred-GDN guards and the hipBLASLt guard of
+# Gemm::bf16_out, so what is left is: the R9700 (gfx1201) prefill GEMM, left
+# out of a gfx906 build (prefill/gemm_r9700.inc is gfx1201-only); the HIP
+# branch of Dflash2Drafter::stage_qsa_row (src/core/dflash2.cpp, new in
+# 0.2.42), whose guard names STRATA_USE_HIP but not gfx906; two HIP
+# aliases since v0.2.28 (cudaMemset2DAsync for src/core/session.cpp,
+# cudaDevAttrIntegrated for src/kernels/cuda/qsa_select.cu);
 # four HIP aliases in strata_hip.h (cudaDeviceGetP2PAttribute,
 # cudaDevP2PAttrNativeAtomicSupported and cudaDeviceGetPCIBusId for
 # src/core/peer_experts.cpp, new after 0.2.18; cudaErrorInvalidValue for
@@ -64,10 +60,10 @@ RUN CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o /viiwork ./c
 
 # Stage 2: Strata, built for gfx906, and the runtime.
 FROM ${GFX906_ROCM_BASE}
-ARG STRATA_VERSION=v0.2.36
-ARG STRATA_COMMIT=498e83443241ed51e7054ce5c89dcd90406aa10f
-ARG STRATA_KVX_COMMIT=47abf2445c34824548dcdc93f1bc1c6933912782
-ARG STRATA_KVX_PATCH_SHA256=45470951fd9c5bf9791fb039a4243744d827f82b394491a30eb5e8458382ae2a
+ARG STRATA_VERSION=v0.2.44
+ARG STRATA_COMMIT=464a7bde8c67caf98a65a971fa8bc9856720941c
+ARG STRATA_KVX_COMMIT=34ebe30866b789ed0b62d23ac7f047e0a00d12bc
+ARG STRATA_KVX_PATCH_SHA256=030ae8ab9a5453a2567e9233e61e39b91e83408b0260a0988eb36b7a7a1102e9
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \

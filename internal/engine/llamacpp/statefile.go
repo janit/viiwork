@@ -44,7 +44,7 @@ const (
 	// The K/V and recurrent-state types: GGML_TYPE_COUNT was 44 in b12359 (v1.0.0)
 	// and b12973, and is 144 since b13327 only because GGML_TYPE_PTQ1_0 = 143, a
 	// weights-only ternary type no cache type flag accepts; every cache type is
-	// still below 44 at b13537 (2026-12-21). Kept at 63 rather than raised:
+	// still below 44 at b13709 (2026-12-26). Kept at 63 rather than raised:
 	// recurrentPart tells a p block from a typed entry by this bound.
 	maxGGMLType = 63
 	// Bounds that only reject what llama.cpp cannot have written.
