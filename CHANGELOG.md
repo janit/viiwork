@@ -1,5 +1,29 @@
 # Changelog
 
+## v2.20.1
+
+A session keeps its backend on a host that runs several backends of one model.
+No configuration change.
+
+- **New sessions are spread by load.** A new session goes to the backend with
+  the fewest sessions active in the last ten minutes. Before, two sessions
+  could share a backend while another was idle.
+- **The host remembers a session's backend.** When it is busy the request
+  waits for it, for no longer than reading the prompt again would take and at
+  most half of `routing.queue_timeout`, and a session that had to move goes
+  back on its next turn. Before, it moved at once and read its whole
+  conversation again.
+- **Needs a session header**, `X-Session-Affinity` or `X-Session-Id`. A
+  request without one is placed as before (docs/mesh.md).
+
+Tried on one Radeon VII host with Qwen4 and coding agents, one run each: two
+sessions on two backends reread about 55,000 prompt tokens per finished app,
+three sessions on two backends about 62,000. v2.20.0 reread about 570,000 with
+three sessions on three backends. The setups differ, so this is not an exact
+gain. With more sessions than backends, a long conversation stays on the
+backend it shares: one of the three sessions finished half as much as the
+others.
+
 ## v2.20.0
 
 Three new engines, every engine viiwork ships on its newest release, and the

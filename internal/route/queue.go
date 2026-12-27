@@ -34,8 +34,17 @@ type waitResult struct {
 // The queue is FIFO per model and bounded by QueueMax; beyond it, ErrQueueFull.
 // A waiter gives up after its budget (Request.QueueBudget, else QueueTimeout)
 // with ErrQueueTimeout, or when ctx ends with ctx's error.
+//
+// A session whose own local backend is busy waits in the same queue although
+// another backend has room, for at most homeWaitFor; then it takes any slot.
 func (r *Router) Acquire(ctx context.Context, req Request) (*Lease, time.Duration, error) {
+	budget := req.QueueBudget
+	if budget == 0 {
+		budget = r.c.QueueTimeout
+	}
+	homeWait := r.homeWaitFor(req, budget)
 	r.mu.Lock()
+	req.homeWait = homeWait > 0 && len(r.queues[req.Model]) < r.c.QueueMax
 	l, err := r.pickLocked(req)
 	switch {
 	case err == nil:
@@ -52,19 +61,19 @@ func (r *Router) Acquire(ctx context.Context, req Request) (*Lease, time.Duratio
 		return nil, 0, ErrQueueFull
 	}
 	w := &waiter{
-		req:      Request{Model: req.Model, Host: req.Host, Prefer: req.Prefer, EstK: req.EstK, SessionKey: req.SessionKey, Images: req.Images, Decision: req.Decision},
+		req:      Request{Model: req.Model, Host: req.Host, Prefer: req.Prefer, EstK: req.EstK, SessionKey: req.SessionKey, Images: req.Images, Decision: req.Decision, homeWait: req.homeWait},
 		enqueued: time.Now(),
 		result:   make(chan waitResult, 1),
 	}
 	r.queues[req.Model] = append(r.queues[req.Model], w)
 	r.mu.Unlock()
 
-	budget := req.QueueBudget
-	if budget <= 0 {
-		budget = r.c.QueueTimeout
-	}
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
+	if w.req.homeWait {
+		t := time.AfterFunc(homeWait, func() { r.endHomeWait(w) })
+		defer t.Stop()
+	}
 	select {
 	case res := <-w.result:
 		return res.lease, time.Since(w.enqueued), res.err
@@ -80,6 +89,14 @@ func (r *Router) Acquire(ctx context.Context, req Request) (*Lease, time.Duratio
 		}
 		return nil, time.Since(w.enqueued), ctx.Err()
 	}
+}
+
+// endHomeWait lets a waiter take any slot from now on.
+func (r *Router) endHomeWait(w *waiter) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w.req.homeWait = false
+	r.dispatchLocked()
 }
 
 // leave removes a waiter that stopped waiting. If dispatch completed it first,
@@ -194,6 +211,8 @@ func (r *Router) dispatchLocked() {
 				case errors.Is(err, ErrModelNotFound), errors.Is(err, ErrHostNotServing), errors.Is(err, ErrNoImageInput), errors.Is(err, ErrNotText), errors.Is(err, ErrNotDecision):
 					r.completeLocked(w, waitResult{err: err})
 					progressed = true
+				case errors.Is(err, errHomeBusy):
+					// Another backend has room: the requests behind it may use it.
 				case w.req.Host == "" && w.req.Images:
 					imagesFull = true
 				case w.req.Host == "":

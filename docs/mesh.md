@@ -88,10 +88,18 @@ it for up to `routing.queue_timeout` (20 s), then gets 429 with
   gets one request in twenty, so it can earn one.
 - **A session stays on one host.** A request carrying `X-Session-Affinity` or
   `X-Session-Id` goes to the same host among those that count, whichever node
-  it enters by, and to the same backend on that host while it has a free
-  slot, so a conversation's turns reuse one warm prompt cache. A coding agent
-  should send one of the two headers with a value that is stable for the
-  session.
+  it enters by, so a conversation's turns reuse one warm prompt cache. A
+  coding agent should send one of the two headers with a value that is stable
+  for the session.
+- **On a host with several backends of the model, a session keeps one of
+  them.** A new session goes to the backend with the fewest sessions active in
+  the last ten minutes, and the host remembers it. When that backend is busy
+  while another is free, the request waits for it in the queue, for no longer
+  than reading the prompt again would take at the host's measured speed, and
+  at most half of `routing.queue_timeout`. Then it runs on another backend,
+  and the next turn goes back. A request forwarded from another member never
+  waits, because a receiver does not queue, and neither does a second request
+  of a session whose first one is still running.
 - **With no score anywhere, or `routing.performance: false`,** a request goes
   to a local backend with a free slot, else to the member with the most free
   slots. With no scores a session header still picks one host; with the key

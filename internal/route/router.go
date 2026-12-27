@@ -102,6 +102,9 @@ type Request struct {
 	// imgWant is the class of host this pick may use, set by the pick itself
 	// from Images and the evidence at hand. imgAny is no filter.
 	imgWant imageClass
+	// homeWait: the request may still wait for its session's busy backend
+	// (home.go). Set by Acquire only, so a retry's Pick never waits.
+	homeWait bool
 }
 
 type resKey struct{ node, model string }
@@ -118,6 +121,7 @@ type Lease struct {
 	hasSlot bool
 	key     resKey
 	res     *reservation
+	home    *localHome // the session's, for a local lease of a model with several backends
 	once    sync.Once
 }
 
@@ -154,6 +158,12 @@ func (l *Lease) Release() {
 				l.backend.(SlotClaimer).FreeSlot(l.slot)
 			}
 			l.backend.Release()
+			if l.home != nil {
+				l.r.mu.Lock()
+				l.home.running--
+				l.r.homes.touch(l.home.ref, l.home.backend, l.r.c.Now())
+				l.r.mu.Unlock()
+			}
 		} else {
 			l.r.mu.Lock()
 			l.r.dropReservationLocked(l.key, l.res)
@@ -174,7 +184,8 @@ type Router struct {
 	reservations map[resKey][]*reservation
 	refused      map[resKey]time.Time // a peer's last refusal of a model, until a newer report
 	queues       map[string][]*waiter
-	lastHosts    lastHosts // where each session's last turn went (warm.go)
+	lastHosts    lastHosts  // where each session's last turn went (warm.go)
+	homes        localHomes // which local backend each session runs on (home.go)
 }
 
 func New(c Config) *Router {
@@ -211,8 +222,16 @@ func (r *Router) pickLocked(req Request) (*Lease, error) {
 // pickWithReportsLocked is pickLocked against reports already fetched (nil
 // for a forwarded request), so the queue's dispatch fetches them once per
 // call rather than once per waiter.
-func (r *Router) pickWithReportsLocked(req Request, reports []capacity.Report) (l *Lease, err error) {
-	defer func() { r.noteSessionLocked(req, l, reports) }()
+func (r *Router) pickWithReportsLocked(req Request, reports []capacity.Report) (*Lease, error) {
+	l, err := r.pickRouteLocked(req, reports)
+	if l == homeBusy {
+		return nil, errHomeBusy
+	}
+	r.noteSessionLocked(req, l, reports)
+	return l, err
+}
+
+func (r *Router) pickRouteLocked(req Request, reports []capacity.Report) (*Lease, error) {
 	backends, admitting, localOK := r.c.Local.Backends(req.Model)
 
 	// Existence: a model nobody configures or reports is a 404, kept distinct
@@ -360,24 +379,30 @@ func logPreferredPick(req Request, name string) {
 	}
 }
 
+// pickLocalLocked takes a slot on one of this node's backends: a session's own
+// (home.go), else the one with the most free slots. Nil when none has room,
+// homeBusy when the request should wait for its session's.
 func (r *Router) pickLocalLocked(req Request, backends []LocalBackend) *Lease {
+	if req.SessionKey != 0 && len(backends) > 1 {
+		b, home, wait := r.pickHomeLocked(req, usableBackends(req, backends))
+		switch {
+		case wait:
+			return homeBusy
+		case b == nil:
+			return nil
+		}
+		home.running++
+		l := r.localLeaseLocked(req, b)
+		l.home = home
+		return l
+	}
 	var tied []LocalBackend
 	best := 0
-	var home LocalBackend
-	var top uint64
 	for _, b := range backends {
 		if b.State() != supervisor.StateHealthy || req.Exclude["local:"+b.ID()] {
 			continue
 		}
 		free := b.Slots() - b.InFlight()
-		// A session keeps its backend, and so its KV cache, while that
-		// backend has a free slot: the same rendezvous as across hosts, over
-		// backend IDs. Without one, the most-free pick below.
-		if req.SessionKey != 0 && free > 0 {
-			if h := rendezvous(req.SessionKey, b.ID()); home == nil || h > top {
-				home, top = b, h
-			}
-		}
 		switch {
 		case free <= 0 || free < best:
 		case free > best:
@@ -389,12 +414,12 @@ func (r *Router) pickLocalLocked(req Request, backends []LocalBackend) *Lease {
 	if len(tied) == 0 {
 		return nil
 	}
-	b := home
-	if b == nil {
-		n := r.localRR[req.Model]
-		r.localRR[req.Model] = n + 1
-		b = tied[n%len(tied)]
-	}
+	n := r.localRR[req.Model]
+	r.localRR[req.Model] = n + 1
+	return r.localLeaseLocked(req, tied[n%len(tied)])
+}
+
+func (r *Router) localLeaseLocked(req Request, b LocalBackend) *Lease {
 	b.Acquire()
 	l := &Lease{r: r, backend: b, target: Target{Local: true, Node: r.c.Self, BackendID: b.ID(), Addr: b.Addr()}}
 	if sc, ok := b.(SlotClaimer); ok {
