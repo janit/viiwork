@@ -205,29 +205,32 @@ func parseLANAddr(s string) string {
 // expected to reach the owning node instead. `status` and `on` are harmless:
 // a running host is already on.
 func (c *Controller) Local(ctx context.Context, action string) (string, error) {
-	if !c.Enabled() {
-		return "", fmt.Errorf("power control is not enabled")
-	}
-	if !ValidAction(action) {
-		return "", fmt.Errorf("unknown action %q", action)
-	}
-	if !c.Allowed(c.selfHost) {
-		return "", fmt.Errorf("host %q is not in power.control.hosts", c.selfHost)
+	if err := c.check(c.selfHost, action); err != nil {
+		return "", err
 	}
 	return c.exec(ctx, nil, action)
+}
+
+// check is what any chassis action must pass: control enabled, a known
+// action, and a host in the allowlist.
+func (c *Controller) check(host, action string) error {
+	if !c.Enabled() {
+		return fmt.Errorf("power control is not enabled")
+	}
+	if !ValidAction(action) {
+		return fmt.Errorf("unknown action %q", action)
+	}
+	if !c.Allowed(host) {
+		return fmt.Errorf("host %q is not in power.control.hosts", host)
+	}
+	return nil
 }
 
 // Remote issues a chassis action against another host's BMC over the network.
 // This is the only path that works on a host that is powered off.
 func (c *Controller) Remote(ctx context.Context, host, action string) (string, error) {
-	if !c.Enabled() {
-		return "", fmt.Errorf("power control is not enabled")
-	}
-	if !ValidAction(action) {
-		return "", fmt.Errorf("unknown action %q", action)
-	}
-	if !c.Allowed(host) {
-		return "", fmt.Errorf("host %q is not in power.control.hosts", host)
+	if err := c.check(host, action); err != nil {
+		return "", err
 	}
 	bmc, ok := c.bmcFor(host)
 	if !ok {

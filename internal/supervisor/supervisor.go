@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -96,10 +98,7 @@ func (s *Supervisor) Apply(models []config.Model) error {
 		for _, m := range started {
 			m.setLoopContext(s.base)
 		}
-		waits := make([]chan struct{}, 0, len(s.draining))
-		for _, done := range s.draining {
-			waits = append(waits, done)
-		}
+		waits := slices.Collect(maps.Values(s.draining))
 		go s.start(started, waits)
 	}
 	return nil
@@ -248,10 +247,7 @@ func (s *Supervisor) Shutdown(ctx context.Context) {
 		s.drainLocked(m, max(grace, 0))
 	}
 	s.models = nil
-	waits := make([]chan struct{}, 0, len(s.draining))
-	for _, done := range s.draining {
-		waits = append(waits, done)
-	}
+	waits := slices.Collect(maps.Values(s.draining))
 	s.mu.Unlock()
 	for _, done := range waits {
 		<-done

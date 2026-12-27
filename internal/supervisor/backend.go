@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"slices"
-	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -165,9 +165,7 @@ func (b *Backend) NoteHardFailure() {
 
 // PIDs is the process tree, nil when no process runs.
 func (b *Backend) PIDs() []int {
-	b.mu.Lock()
-	p := b.proc
-	b.mu.Unlock()
+	p := b.currentProcess()
 	if p == nil {
 		return nil
 	}
@@ -263,9 +261,7 @@ func (b *Backend) applyPowerLimit() {
 
 // stop stops the process, if any. The ladder and counters are untouched.
 func (b *Backend) stop(grace time.Duration) {
-	b.mu.Lock()
-	p := b.proc
-	b.mu.Unlock()
+	p := b.currentProcess()
 	if p == nil {
 		return
 	}
@@ -283,12 +279,7 @@ func (b *Backend) stop(grace time.Duration) {
 func backendEnv(environ []string, vendor gpu.Vendor, gpus []int, engineEnv []string, modelEnv map[string]string) []string {
 	env := gpu.PinningEnv(environ, vendor, gpus)
 	env = append(env, engineEnv...)
-	keys := make([]string, 0, len(modelEnv))
-	for k := range modelEnv {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(modelEnv)) {
 		env = append(env, k+"="+modelEnv[k])
 	}
 	return env

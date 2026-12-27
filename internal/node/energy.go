@@ -1,6 +1,8 @@
 package node
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -64,12 +66,7 @@ func gpuOwners(models []config.Model) map[int]string {
 // modelGPUIDs is every GPU named in models[].gpus, sorted: the energy store's
 // card list when the collector reports none.
 func modelGPUIDs(models []config.Model) []int {
-	var ids []int
-	for id := range gpuOwners(models) {
-		ids = append(ids, id)
-	}
-	sort.Ints(ids)
-	return ids
+	return slices.Sorted(maps.Keys(gpuOwners(models)))
 }
 
 // gpuReadings is v1's readings closure: the latest sample of each card with
@@ -129,20 +126,7 @@ func newCostTracker(cfg config.CostConfig, apiKey string, pw NodePower, logf fun
 		return nil
 	}
 	fetcher := cost.NewSpotFetcher(apiKey, cfg.BiddingZone, entsoeBaseURL)
-	tracker := cost.NewTracker(fetcher, cost.CostConfig{
-		Transfer: cost.TransferConfig{
-			Winter: cost.WinterTransferConfig{
-				PeakCentsKWh:    cfg.Transfer.Winter.PeakCentsKWh,
-				OffpeakCentsKWh: cfg.Transfer.Winter.OffpeakCentsKWh,
-			},
-			Summer: cost.SummerTransferConfig{
-				FlatCentsKWh: cfg.Transfer.Summer.FlatCentsKWh,
-			},
-		},
-		ElectricityTaxCentsKWh: cfg.ElectricityTaxCentsKWh,
-		VATPercent:             cfg.VATPercent,
-		Timezone:               cfg.Timezone,
-	}, pw)
+	tracker := cost.NewTracker(fetcher, cfg, pw)
 	logf("cost tracking enabled (zone: %s)", cfg.BiddingZone)
 	return tracker
 }

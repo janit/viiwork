@@ -209,7 +209,7 @@ func TestResolverInfo(t *testing.T) {
 	}
 	sc := byName["stable-coder"]
 	e, _ := fx.store.Get("stable-coder")
-	if sc.State != meshapi.AliasStateOK || sc.Resolved == nil || *sc.Resolved != "Qwen3.8-27B" || sc.UpdatedAt != formatUpdatedAt(e.TS) || sc.UpdatedBy != "gb1" || sc.Target != "Qwen3.8-27B" {
+	if sc.State != meshapi.AliasStateOK || sc.Resolved == nil || *sc.Resolved != "Qwen3.8-27B" || sc.UpdatedAt != meshapi.FormatAliasTime(e.TS) || sc.UpdatedBy != "gb1" || sc.Target != "Qwen3.8-27B" {
 		t.Errorf("I1: %+v", sc)
 	}
 	if sg := byName["stable-granite"]; sg.State != meshapi.AliasStateFallback || sg.Resolved == nil || *sg.Resolved != "gemma-4-31B-it" {
@@ -223,7 +223,7 @@ func TestResolverInfo(t *testing.T) {
 	if g := byName["granite"]; g.State != meshapi.AliasStateShadowed || g.Resolved != nil {
 		t.Errorf("I3: %+v", g)
 	}
-	if got := formatUpdatedAt(1789120000123); got != "2026-09-11T09:46:40.123Z" {
+	if got := meshapi.FormatAliasTime(1789120000123); got != "2026-09-11T09:46:40.123Z" {
 		t.Errorf("I4: %s", got)
 	}
 

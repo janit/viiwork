@@ -2,11 +2,9 @@ package gpu
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"os"
 	"os/exec"
-	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -74,13 +72,7 @@ func newStatCollector(history *History, broadcaster *Broadcaster, factory func([
 		// Whether power arrived is checked against parsed output, not against
 		// the exit status: a rocm-smi can accept --showpower and still report no
 		// wattage. Saying so once at startup beats a silently empty column.
-		hasPower := false
-		for _, sample := range ParseROCmSMI(out) {
-			if sample.PowerW > 0 {
-				hasPower = true
-				break
-			}
-		}
+		hasPower := anyPower(ParseROCmSMI(out))
 		c.powerAvailable.Store(hasPower)
 		if hasPower {
 			c.logger.Println("rocm-smi available, GPU metrics enabled (with per-GPU power)")
@@ -121,20 +113,7 @@ func (c *StatCollector) Sample(ctx context.Context) {
 		samples[i].Timestamp = now
 		c.history.Record(samples[i])
 	}
-
-	type streamGPU struct {
-		Util       float64 `json:"util"`
-		VRAMUsedMB float64 `json:"vram_used_mb"`
-	}
-	event := struct {
-		T    int64                `json:"t"`
-		GPUs map[string]streamGPU `json:"gpus"`
-	}{T: now, GPUs: make(map[string]streamGPU)}
-	for _, s := range samples {
-		event.GPUs[strconv.Itoa(s.GPUID)] = streamGPU{Util: s.Utilization, VRAMUsedMB: s.VRAMUsedMB}
-	}
-	data, _ := json.Marshal(event)
-	c.broadcaster.Broadcast(data)
+	c.broadcaster.Broadcast(streamEvent(now, samples))
 }
 
 func (c *StatCollector) Available() bool {

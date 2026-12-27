@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/janit/viiwork/v2/internal/activity"
+	"github.com/janit/viiwork/v2/internal/api"
 	"github.com/janit/viiwork/v2/internal/httpjson"
 	"github.com/janit/viiwork/v2/internal/pipeline"
 	"github.com/janit/viiwork/v2/meshapi"
@@ -109,43 +109,8 @@ func (pr *PipelineResolver) MatchesPipelinePrefix(modelName string) (string, boo
 // and any other part (an image, audio) is ignored, since a pipeline step is
 // text in, text out.
 func pipelineSourceText(body []byte) string {
-	var fullReq struct {
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &fullReq); err != nil {
-		return ""
-	}
-	for i := len(fullReq.Messages) - 1; i >= 0; i-- {
-		if fullReq.Messages[i].Role == "user" {
-			return contentText(fullReq.Messages[i].Content)
-		}
-	}
-	return ""
-}
-
-// contentText is the text of a message's content, whichever shape it has.
-func contentText(raw json.RawMessage) string {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return ""
-	}
-	var texts []string
-	for _, p := range parts {
-		if p.Type == "text" && p.Text != "" {
-			texts = append(texts, p.Text)
-		}
-	}
-	return strings.Join(texts, "\n")
+	_, last := api.UserTexts(body)
+	return last
 }
 
 func (h *Handler) handlePipeline(w http.ResponseWriter, r *http.Request, p *pipeline.Pipeline, locale *pipeline.LocaleConfig, localeKey string, sourceText string, modelName string, taskID string) {
@@ -170,21 +135,12 @@ func (h *Handler) handlePipeline(w http.ResponseWriter, r *http.Request, p *pipe
 		}
 		if stepErr != nil && stepErr.Status == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", "5")
-			httpjson.Write(w, http.StatusServiceUnavailable, map[string]any{
-				"error": map[string]string{
-					"message": fmt.Sprintf("pipeline step '%s' failed: model '%s' unavailable", stepErr.Step, stepErr.Model),
-					"type":    "server_error",
-				},
-			})
+			httpjson.Error(w, http.StatusServiceUnavailable, errTypeServer,
+				fmt.Sprintf("pipeline step '%s' failed: model '%s' unavailable", stepErr.Step, stepErr.Model))
 			return
 		}
 		log.Printf("[pipeline] %s error: %v", modelName, err)
-		httpjson.Write(w, http.StatusBadGateway, map[string]any{
-			"error": map[string]string{
-				"message": "pipeline processing failed",
-				"type":    "server_error",
-			},
-		})
+		httpjson.Error(w, http.StatusBadGateway, errTypeServer, "pipeline processing failed")
 		return
 	}
 

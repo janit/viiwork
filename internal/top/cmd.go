@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/janit/viiwork/v2/internal/config"
+	"github.com/janit/viiwork/v2/internal/nodecli"
 	"github.com/janit/viiwork/v2/internal/top/stream"
 	"github.com/janit/viiwork/v2/meshapi"
 )
@@ -72,23 +71,9 @@ func Run(ctx context.Context, args []string, env Env) int {
 		fmt.Fprint(env.Stderr, Usage)
 		return 2
 	}
-	port := config.Defaults().API.Port
-	if *configPath != "" {
-		data, err := env.ReadFile(*configPath)
-		if err != nil {
-			fmt.Fprintf(env.Stderr, "reading %s: %v\n", *configPath, err)
-			return 2
-		}
-		cfg, err := config.Parse(data)
-		if err != nil {
-			fmt.Fprintf(env.Stderr, "%s: %v\n", *configPath, err)
-			return 2
-		}
-		port = cfg.API.Port
-	}
-	node := *nodeFlag
-	if node == "" {
-		node = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	_, node, code := nodecli.Config(env.Stderr, env.ReadFile, *nodeFlag, *configPath)
+	if code != 0 {
+		return code
 	}
 	v := View{}
 	if *host != "" {

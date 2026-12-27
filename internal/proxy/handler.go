@@ -121,29 +121,22 @@ func NewHandler(d Deps) *Handler { return &Handler{d: d} }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case meshapi.PathModels:
-		// Not part of a dialect (C8): the model list answers the fleet's
-		// question, not a client library's. A second dialect wanting a
-		// differently shaped catalogue gets its own path.
+	case meshapi.PathModels, meshapi.PathCapacity, meshapi.PathFleetCapacity:
 		if r.Method != http.MethodGet {
 			http.NotFound(w, r)
 			return
 		}
-		h.handleModels(w)
-		return
-	case meshapi.PathCapacity:
-		if r.Method != http.MethodGet {
-			http.NotFound(w, r)
-			return
+		switch r.URL.Path {
+		case meshapi.PathModels:
+			// Not part of a dialect (C8): the model list answers the fleet's
+			// question, not a client library's. A second dialect wanting a
+			// differently shaped catalogue gets its own path.
+			h.handleModels(w)
+		case meshapi.PathCapacity:
+			h.handleCapacity(w)
+		default:
+			h.handleFleetCapacity(w, r)
 		}
-		h.handleCapacity(w)
-		return
-	case meshapi.PathFleetCapacity:
-		if r.Method != http.MethodGet {
-			http.NotFound(w, r)
-			return
-		}
-		h.handleFleetCapacity(w, r)
 		return
 	case meshapi.PathSystemOne:
 		// The decision-model surface (v2.16). Not a C8 dialect: there is no
@@ -186,15 +179,8 @@ func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialec
 		w = tw
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodySize)
-	body, err := readBodyPresized(r.Body, r.ContentLength)
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			httpjson.Error(w, http.StatusRequestEntityTooLarge, errTypeInvalidRequest, "request body too large")
-			return
-		}
-		httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "failed to read request")
+	body, ok := readRequestBody(w, r)
+	if !ok {
 		return
 	}
 
@@ -213,11 +199,7 @@ func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialec
 		httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "model is required")
 		return
 	}
-	fields := struct {
-		Model string
-		Think *bool
-	}{Model: req.Model, Think: req.Think}
-	thinkDisabled := fields.Think == nil || !*fields.Think
+	thinkDisabled := req.Think == nil || !*req.Think
 	taskID := req.Task
 	if taskID != "" {
 		r.Header.Set(HeaderTask, taskID)
@@ -229,44 +211,27 @@ func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialec
 	client := h.clientOf(r, forwarded, label)
 
 	if !forwarded && h.d.Pipelines != nil {
-		if p, locale, localeKey, ok := h.d.Pipelines.Resolve(fields.Model); ok {
+		if p, locale, localeKey, ok := h.d.Pipelines.Resolve(req.Model); ok {
 			sourceText := pipelineSourceText(body)
 			if sourceText == "" {
 				httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "no user message found")
 				return
 			}
-			h.handlePipeline(w, r, p, locale, localeKey, sourceText, fields.Model, taskID)
+			h.handlePipeline(w, r, p, locale, localeKey, sourceText, req.Model, taskID)
 			return
 		}
-		if name, matched := h.d.Pipelines.MatchesPipelinePrefix(fields.Model); matched {
-			msg := fmt.Sprintf("unknown locale in model '%s', available: %v", fields.Model, h.d.Pipelines.AvailableLocales(name))
+		if name, matched := h.d.Pipelines.MatchesPipelinePrefix(req.Model); matched {
+			msg := fmt.Sprintf("unknown locale in model '%s', available: %v", req.Model, h.d.Pipelines.AvailableLocales(name))
 			httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, msg)
 			return
 		}
 	}
 
 	// A forward carries the real name, resolved once on the origin.
-	model, alias := fields.Model, ""
+	model, alias := req.Model, ""
 	if !forwarded && h.d.Resolve != nil {
-		m, a, err := h.d.Resolve(fields.Model)
-		if err != nil {
-			var re *ResolveError
-			if errors.As(err, &re) {
-				if re.RetryAfter > 0 {
-					w.Header().Set("Retry-After", strconv.Itoa(re.RetryAfter))
-				}
-				httpjson.Error(w, re.Status, re.Type, re.Message)
-				return
-			}
-			log.Printf("proxy: resolving model %q: %v", fields.Model, err)
-			httpjson.Error(w, http.StatusInternalServerError, errTypeServer, "model resolution failed")
+		if model, alias, body, ok = resolveRequest(w, h.d.Resolve, "model", req.Model, body); !ok {
 			return
-		}
-		model, alias = m, a
-		if alias != "" {
-			// Engines and peers see the name they serve; a receiver never
-			// resolves. Only aliased requests pay for the rewrite.
-			body = rewriteModel(body, model)
 		}
 	}
 
@@ -289,18 +254,69 @@ func (h *Handler) handleInference(w http.ResponseWriter, r *http.Request, dialec
 	if d.record {
 		// The prompt history names both the model and the alias it was asked
 		// for (P5 Decision 17); events and counters keep the real model.
-		historyModel := model
-		if alias != "" {
-			historyModel = model + " (alias " + alias + ")"
-		}
-		d.rid = activity.NewRequestID()
-		h.d.Activity.StorePrompt(d.rid, historyModel, extractPromptText(body))
+		historyModel := h.storePrompt(d, extractPromptText(body))
 		// Deferred, so a response aborted by panic is recorded too.
 		defer func() {
 			recordReply(h.d.Activity, d.rid, historyModel, capture.Output(), time.Since(start), d.outTokens, d.genMS)
 		}()
 	}
 	h.dispatch(w, r, d)
+}
+
+// readRequestBody reads an inference request's body under the size limit.
+// On failure it has written the 413 or 400 and returns false.
+func readRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodySize)
+	body, err := readBodyPresized(r.Body, r.ContentLength)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpjson.Error(w, http.StatusRequestEntityTooLarge, errTypeInvalidRequest, "request body too large")
+			return nil, false
+		}
+		httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "failed to read request")
+		return nil, false
+	}
+	return body, true
+}
+
+// resolveRequest resolves the requested name on the origin and returns the
+// body the mesh sees. noun names what was being resolved in the log line. On
+// failure it has written the reply and returns false.
+func resolveRequest(w http.ResponseWriter, resolve Resolver, noun, requested string, body []byte) (model, alias string, out []byte, ok bool) {
+	model, alias, err := resolve(requested)
+	if err != nil {
+		var re *ResolveError
+		if errors.As(err, &re) {
+			if re.RetryAfter > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(re.RetryAfter))
+			}
+			httpjson.Error(w, re.Status, re.Type, re.Message)
+			return "", "", nil, false
+		}
+		log.Printf("proxy: resolving %s %q: %v", noun, requested, err)
+		httpjson.Error(w, http.StatusInternalServerError, errTypeServer, "model resolution failed")
+		return "", "", nil, false
+	}
+	if alias != "" {
+		// Engines and peers see the name they serve; a receiver never
+		// resolves. Only aliased requests pay for the rewrite.
+		body = rewriteModel(body, model)
+	}
+	return model, alias, body, true
+}
+
+// storePrompt gives the request its id and stores its prompt in the history.
+// It returns the name the history files it under: the model, with the alias
+// it was asked for.
+func (h *Handler) storePrompt(d *dispatch, prompt string) string {
+	historyModel := d.model
+	if d.alias != "" {
+		historyModel = d.model + " (alias " + d.alias + ")"
+	}
+	d.rid = activity.NewRequestID()
+	h.d.Activity.StorePrompt(d.rid, historyModel, prompt)
+	return historyModel
 }
 
 // hostAndPrefer parses the routing wishes from a request: the ?host= pin and
@@ -562,10 +578,7 @@ func (h *Handler) afterSessionTurn(r *http.Request, d *dispatch, res execResult,
 	if h.d.Sessions == nil || key == 0 || res.Status != http.StatusOK || res.Aborted || res.Truncated || lease.Backend() == nil {
 		return
 	}
-	u, ok := promptUsageFromEvent(res.StrippedUsage)
-	if !ok {
-		u, ok = d.capture.PromptUsage()
-	}
+	u, ok := servedPromptUsage(d.capture, res)
 	if !ok {
 		return
 	}
@@ -580,10 +593,7 @@ func (h *Handler) recordPerf(model string, res execResult, c *captureWriter) {
 	if h.d.Perf == nil || res.Status != http.StatusOK || res.FirstToken.IsZero() || res.Granted.IsZero() {
 		return
 	}
-	u, ok := promptUsageFromEvent(res.StrippedUsage)
-	if !ok {
-		u, ok = c.PromptUsage()
-	}
+	u, ok := servedPromptUsage(c, res)
 	if !ok || (!u.CachedPresent && !h.usage(model).CachedTokens) {
 		return
 	}
@@ -675,11 +685,11 @@ func (h *Handler) attempt(w http.ResponseWriter, r *http.Request, lease *route.L
 // the span cannot prove falls back to a decode and re-encode of the object.
 // The input is never modified.
 func rewriteModel(body []byte, model string) []byte {
+	name, err := json.Marshal(model)
+	if err != nil {
+		return body
+	}
 	if start, end, ok := modelValueSpan(body); ok {
-		name, err := json.Marshal(model)
-		if err != nil {
-			return body
-		}
 		out := make([]byte, 0, len(body)-(end-start)+len(name))
 		out = append(out, body[:start]...)
 		out = append(out, name...)
@@ -687,10 +697,6 @@ func rewriteModel(body []byte, model string) []byte {
 	}
 	var generic map[string]json.RawMessage
 	if err := json.Unmarshal(body, &generic); err != nil {
-		return body
-	}
-	name, err := json.Marshal(model)
-	if err != nil {
 		return body
 	}
 	generic["model"] = name
@@ -889,10 +895,19 @@ func recordReply(l *activity.Log, rid int64, model, output string, elapsed time.
 // for the attempt that does.
 func completionTokens(c *captureWriter, res execResult) int64 {
 	tokens, _ := c.CompletionTokens()
-	if n, ok := completionTokensFromEvent(res.StrippedUsage); ok {
-		tokens = n
+	if u := usageFromEvent(res.StrippedUsage); u.completionOK {
+		tokens = u.completion
 	}
 	return tokens
+}
+
+// servedPromptUsage is completionTokens for the prompt counts: the stripped
+// usage event's, else the capture's.
+func servedPromptUsage(c *captureWriter, res execResult) (promptUsage, bool) {
+	if u := usageFromEvent(res.StrippedUsage); u.promptOK {
+		return u.prompt, true
+	}
+	return c.PromptUsage()
 }
 
 // clientOf names the client of a request, for client energy. The entry node

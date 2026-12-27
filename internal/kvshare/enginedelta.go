@@ -346,10 +346,7 @@ func (s *Store) PutEngineDelta(_ context.Context, key string, delta io.Reader, w
 	defer func() {
 		if err != nil {
 			if writing {
-				_ = os.RemoveAll(s.keyDir(key))
-				s.mu.Lock()
-				delete(s.man, key)
-				s.mu.Unlock()
+				_ = s.forget(key)
 			}
 			unlock()
 		}

@@ -33,13 +33,6 @@ const fileName = "aliases.json"
 // fileWriter replaces a file durably; the seam exists to test fsync failures.
 type fileWriter func(dir, name string, data []byte) error
 
-// writeFileDurable replaces dir/name so that a crash leaves either the old
-// file or the new one: it writes and syncs a temporary file, renames it over
-// the target, then syncs the directory so the rename itself survives.
-func writeFileDurable(dir, name string, data []byte) error {
-	return durable.WriteFile(dir, name, data)
-}
-
 // Store is this node's alias table. Every write is on disk before it returns.
 type Store struct {
 	dir   string
@@ -55,7 +48,7 @@ type Store struct {
 // A file it cannot read or does not recognise stops startup rather than being
 // replaced (Decision 13).
 func Open(dir, self string, now func() time.Time) (*Store, error) {
-	return openWith(dir, self, now, writeFileDurable)
+	return openWith(dir, self, now, durable.WriteFile)
 }
 
 func openWith(dir, self string, now func() time.Time, write fileWriter) (*Store, error) {

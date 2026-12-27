@@ -25,7 +25,6 @@ type SpotFetcher struct {
 
 	mu          sync.Mutex
 	prices      []PricePoint
-	lastFetch   time.Time
 	lastAttempt time.Time
 }
 
@@ -98,7 +97,6 @@ func (f *SpotFetcher) Fetch(ctx context.Context) {
 
 	f.mu.Lock()
 	f.prices = prices
-	f.lastFetch = time.Now()
 	f.mu.Unlock()
 
 	f.logger.Printf("fetched %d price points", len(prices))

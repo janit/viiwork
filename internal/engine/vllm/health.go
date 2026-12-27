@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -129,13 +130,13 @@ func parseStats(body []byte) stats {
 			continue
 		}
 		switch {
-		case matches(metric, runningNames):
+		case slices.Contains(runningNames, metric):
 			st.numRunning += int64(val)
 			st.found["running"] = true
-		case matches(metric, waitingNames):
+		case slices.Contains(waitingNames, metric):
 			st.numWaiting += int64(val)
 			st.found["waiting"] = true
-		case matches(metric, kvCacheNames):
+		case slices.Contains(kvCacheNames, metric):
 			if val > st.kvCachePct {
 				st.kvCachePct = val
 			}
@@ -143,15 +144,6 @@ func parseStats(body []byte) stats {
 		}
 	}
 	return st
-}
-
-func matches(metric string, candidates []string) bool {
-	for _, c := range candidates {
-		if metric == c {
-			return true
-		}
-	}
-	return false
 }
 
 // parseSample splits one Prometheus sample line into its metric name and

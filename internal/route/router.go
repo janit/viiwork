@@ -359,12 +359,22 @@ func (r *Router) pickPreferredLocked(req Request, backends []LocalBackend, local
 			}
 			continue
 		}
-		for _, rep := range reports {
-			if rep.Node != name {
-				continue
-			}
+		if l := r.peerNamedLocked(req, name, reports, now); l != nil {
+			logPreferredPick(req, name)
+			return l
+		}
+	}
+	return nil
+}
+
+// peerNamedLocked reserves a slot on the member called name when its report
+// shows one free for req. Nil when the member is unknown or has no room.
+func (r *Router) peerNamedLocked(req Request, name string, reports []capacity.Report, now time.Time) *Lease {
+	for _, rep := range reports {
+		if rep.Node == name {
+			// Free slots mean the member serves the model: peerFreeLocked
+			// never counts any for one that does not.
 			if _, free, _ := r.peerFreeLocked(req, rep, now); free > 0 {
-				logPreferredPick(req, name)
 				return r.peerLeaseLocked(rep, req.Model, now)
 			}
 			break
@@ -449,13 +459,8 @@ func (r *Router) pickSessionLocked(req Request, backends []LocalBackend, localEl
 				}
 				continue
 			}
-			for _, rep := range reports {
-				if rep.Node == name {
-					if _, free, serves := r.peerFreeLocked(req, rep, now); serves && free > 0 {
-						return r.peerLeaseLocked(rep, req.Model, now)
-					}
-					break
-				}
+			if l := r.peerNamedLocked(req, name, reports, now); l != nil {
+				return l
 			}
 		}
 	}

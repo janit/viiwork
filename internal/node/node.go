@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -222,11 +222,7 @@ func New(cfg *config.Config, o Options) (*Node, error) {
 
 	// 2. Pipelines and mesh keys.
 	var pipelines []*pipeline.Pipeline
-	names := make([]string, 0, len(cfg.Pipelines))
-	for name := range cfg.Pipelines {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(cfg.Pipelines))
 	for _, name := range names {
 		p, err := pipeline.LoadPipeline(name, cfg.Pipelines[name])
 		if err != nil {
@@ -274,10 +270,7 @@ func New(cfg *config.Config, o Options) (*Node, error) {
 	apiKey, _ := o.LookupEnv("ENTSOE_API_KEY")
 	n.costTracker = newCostTracker(cfg.Cost, apiKey, n.power, n.logf)
 	if cfg.Energy.Enabled {
-		ids := n.history.GPUIDs()
-		if len(ids) == 0 {
-			ids = modelGPUIDs(cfg.Models)
-		}
+		ids := n.energyGPUIDs(cfg.Models)
 		if n.energyStore, err = openEnergy(cfg.Energy, cfg.Cost.Timezone, ids, n.power, n.logf); err != nil {
 			n.logf("[energy] disabled: %v", err)
 			n.energyStore = nil
@@ -520,6 +513,15 @@ func (n *Node) runningConfig() *config.Config {
 	return n.cfg
 }
 
+// energyGPUIDs is the energy store's card list: what the collector reports,
+// else every GPU named in models[].gpus.
+func (n *Node) energyGPUIDs(models []config.Model) []int {
+	if ids := n.history.GPUIDs(); len(ids) > 0 {
+		return ids
+	}
+	return modelGPUIDs(models)
+}
+
 func (n *Node) status() meshapi.NodeStatus {
 	cfg := n.runningConfig()
 	var gpus gpuLatest
@@ -527,11 +529,9 @@ func (n *Node) status() meshapi.NodeStatus {
 		gpus = n.history
 	}
 	var energyReader EnergyReader
-	if n.energyStore != nil {
-		energyReader = n.energyStore
-	}
 	var clientEnergy func() (energy.ClientEnergy, bool)
 	if n.energyStore != nil {
+		energyReader = n.energyStore
 		clientEnergy = n.energyStore.ClientEnergy
 	}
 	var costReader CostReader
@@ -673,10 +673,7 @@ func (n *Node) Run(ctx context.Context) error {
 	goLoop(n.sampleLoop)
 	goLoop(n.perfSaveLoop)
 	if n.energyStore != nil {
-		ids := n.history.GPUIDs()
-		if len(ids) == 0 {
-			ids = modelGPUIDs(cfg.Models)
-		}
+		ids := n.energyGPUIDs(cfg.Models)
 		recorder := newRecorder(n.energyStore, cfg.Energy.SampleInterval.Duration, n.power, gpuReadings(n.history, ids, n.owners))
 		if n.ledger != nil {
 			recorder.SetClientUse(clientUse(n.ledger))

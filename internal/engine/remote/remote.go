@@ -122,19 +122,7 @@ func (e *Engine) Command(s engine.Spec) (engine.Command, error) {
 // Probe asks the backend's /health. It says the proxy is up, not that the
 // upstream is: an unreachable upstream answers each request 502 instead.
 func (e *Engine) Probe(ctx context.Context, addr string) (engine.Probe, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/health", nil)
-	if err != nil {
-		return engine.Probe{}, err
-	}
-	resp, err := e.client.Do(req)
-	if err != nil {
-		return engine.Probe{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusOK {
-		return engine.Probe{Ready: true, Progress: -1}, nil
-	}
-	return engine.Probe{Progress: -1, Reason: fmt.Sprintf("health returned HTTP %d", resp.StatusCode)}, nil
+	return engine.ProbeOK(ctx, e.client, addr, "/health", "health")
 }
 
 // Load reports the node's intent: the upstream's occupancy is not visible

@@ -27,16 +27,8 @@ const (
 
 // ModelCheckOptions tune CheckModels and CheckAlias.
 type ModelCheckOptions struct {
-	Via       string        // "" = no pin-through check
-	MaxTokens int           // 0 = 64 for content, 256 for tools
-	Timeout   time.Duration // per request; 0 = 10m
-}
-
-func (o ModelCheckOptions) maxTokens(def int) int {
-	if o.MaxTokens > 0 {
-		return o.MaxTokens
-	}
-	return def
+	Via     string        // "" = no pin-through check
+	Timeout time.Duration // per request; 0 = 10m
 }
 
 func (o ModelCheckOptions) timeout() time.Duration {
@@ -197,7 +189,7 @@ func CheckModels(ctx context.Context, e Env, nodeAPI string, models []string, o 
 
 	for _, m := range models {
 		r.Checks = append(r.Checks, timed(e, "content "+m, func() (bool, string) {
-			res := postChat(ctx, e, base, node, chatRequest(m, contentPrompt, o.maxTokens(contentMaxTokens)), o.timeout())
+			res := postChat(ctx, e, base, node, chatRequest(m, contentPrompt, contentMaxTokens), o.timeout())
 			if f := res.failure(); f != "" {
 				return false, f
 			}
@@ -212,7 +204,7 @@ func CheckModels(ctx context.Context, e Env, nodeAPI string, models []string, o 
 		}))
 
 		r.Checks = append(r.Checks, timed(e, "tools "+m, func() (bool, string) {
-			body := chatRequest(m, toolsPrompt, o.maxTokens(toolsMaxTokens))
+			body := chatRequest(m, toolsPrompt, toolsMaxTokens)
 			body["tools"] = []any{weatherTool}
 			body["tool_choice"] = "auto"
 			res := postChat(ctx, e, base, node, body, o.timeout())
@@ -239,7 +231,7 @@ func CheckModels(ctx context.Context, e Env, nodeAPI string, models []string, o 
 			if viaErr != nil {
 				return false, "reading via status: " + viaErr.Error()
 			}
-			res := postChat(ctx, e, baseURL(o.Via), node, chatRequest(m, contentPrompt, o.maxTokens(contentMaxTokens)), o.timeout())
+			res := postChat(ctx, e, baseURL(o.Via), node, chatRequest(m, contentPrompt, contentMaxTokens), o.timeout())
 			if f := res.failure(); f != "" {
 				return false, f
 			}
@@ -263,7 +255,7 @@ func CheckAlias(ctx context.Context, e Env, entries []string, alias, expectModel
 	r := Report{Command: "alias", Target: alias, Started: e.Now()}
 	for _, entry := range entries {
 		r.Checks = append(r.Checks, timed(e, "alias "+alias+" via "+entry, func() (bool, string) {
-			res := postChat(ctx, e, baseURL(entry), "", chatRequest(alias, contentPrompt, o.maxTokens(contentMaxTokens)), o.timeout())
+			res := postChat(ctx, e, baseURL(entry), "", chatRequest(alias, contentPrompt, contentMaxTokens), o.timeout())
 			if f := res.failure(); f != "" {
 				return false, f
 			}

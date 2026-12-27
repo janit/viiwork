@@ -9,7 +9,9 @@ package clientuse
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 	"sort"
 )
 
@@ -55,11 +57,7 @@ func ParseTable(clients map[string][]string) (*Table, error) {
 	if len(clients) == 0 {
 		return nil, nil
 	}
-	names := make([]string, 0, len(clients))
-	for name := range clients {
-		names = append(names, name)
-	}
-	sort.Strings(names) // the same error every time when two names collide
+	names := slices.Sorted(maps.Keys(clients)) // the same error every time when two names collide
 	owner := map[netip.Prefix]string{}
 	t := &Table{names: len(names)}
 	for _, name := range names {

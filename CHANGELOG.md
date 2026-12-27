@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.20.2
+
+Code cleanup. No change in behaviour, configuration or the API, and nothing
+to do on upgrade.
+
+- **About 500 fewer lines of Go.** Repeated code in the request path, the
+  hybrid and remote backends, the node's CLIs and the supervisor now lives in
+  one place each.
+- **Unused code removed**, including response signing in `meshauth`, which
+  nothing has called since v1.
+- **Checked like a feature release**: the unit and multi-node suites pass, and
+  the hot-path benchmarks allocate the same per request and per token as
+  v2.20.1.
+
 ## v2.20.1
 
 A session keeps its backend on a host that runs several backends of one model.

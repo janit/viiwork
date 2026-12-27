@@ -6,7 +6,6 @@ package aliascli
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,16 +21,14 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/janit/viiwork/v2/internal/config"
 	"github.com/janit/viiwork/v2/internal/meshauth"
-	"github.com/janit/viiwork/v2/internal/plistenv"
+	"github.com/janit/viiwork/v2/internal/nodecli"
 	"github.com/janit/viiwork/v2/meshapi"
 )
 
 const (
 	pollEvery     = 250 * time.Millisecond
 	memberTimeout = time.Second
-	secretBytes   = 32
 )
 
 const usage = `usage: viiwork alias <command> [arguments] [flags]
@@ -123,50 +120,14 @@ func Run(ctx context.Context, args []string, env Env) int {
 	}
 
 	c := &cli{env: env, wait: *wait, timeout: *timeout}
-	port := config.Defaults().API.Port
-	c.secretEnv = config.DefaultMeshSecretEnv
-	if *configPath != "" {
-		data, err := env.ReadFile(*configPath)
-		if err != nil {
-			fmt.Fprintf(env.Stderr, "reading %s: %v\n", *configPath, err)
-			return 2
-		}
-		cfg, err := config.Parse(data)
-		if err != nil {
-			fmt.Fprintf(env.Stderr, "%s: %v\n", *configPath, err)
-			return 2
-		}
-		port = cfg.API.Port
-		if cfg.Mesh.SecretEnv != "" {
-			c.secretEnv = cfg.Mesh.SecretEnv
-		}
+	cfg, addr, code := nodecli.Config(env.Stderr, env.ReadFile, *node, *configPath)
+	if code != 0 {
+		return code
 	}
-	c.node = *node
-	if c.node == "" {
-		c.node = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	}
-	if *secretEnv != "" {
-		c.secretEnv = *secretEnv
-	}
-	v, ok := env.LookupEnv(c.secretEnv)
-	if (!ok || v == "") && env.Plist != "" {
-		if data, err := env.ReadFile(env.Plist); err == nil {
-			v, ok = plistenv.Value(data, c.secretEnv)
-		}
-	}
-	if ok && v != "" {
-		secret, err := base64.StdEncoding.DecodeString(v)
-		if err != nil || len(secret) != secretBytes {
-			fmt.Fprintf(env.Stderr, "%s must be the standard base64 encoding of a %d-byte mesh secret\n", c.secretEnv, secretBytes)
-			return 2
-		}
-		host, err := env.Hostname()
-		if err != nil || host == "" {
-			host = "unknown"
-		}
-		if c.signer, err = meshauth.NewSigner(secret, "viiwork-cli@"+host); err != nil {
-			fmt.Fprintf(env.Stderr, "%s: %v\n", c.secretEnv, err)
-			return 2
+	c.node, c.secretEnv = addr, nodecli.SecretEnv(cfg, *secretEnv)
+	if v, ok := nodecli.Secret(env.LookupEnv, env.ReadFile, env.Plist, c.secretEnv); ok && v != "" {
+		if c.signer, code = nodecli.Signer(env.Stderr, c.secretEnv, v, env.Hostname); code != 0 {
+			return code
 		}
 	}
 

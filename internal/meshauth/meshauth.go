@@ -4,9 +4,9 @@
 // The mesh authenticates callers, not endpoints: /v1/status and /v1/cluster
 // answer anyone, exactly as they always have, because the dashboards fetch
 // them from a browser and EventSource cannot set a header. What a proof buys
-// is standing — only a signed response can cause an address to be adopted,
-// routed to, or advertised onward. Everything else about the mesh is
-// unchanged for a caller that does not sign.
+// is standing — only a signed request is taken as a member's forward or
+// may write to the alias table. Everything else about the mesh is unchanged
+// for a caller that does not sign.
 package meshauth
 
 import (
@@ -55,14 +55,6 @@ var (
 // for a bodyless request, which is why the vector ends in a bare newline.
 func canonicalRequest(method, pathQuery, ts, nonce, nodeID, bodyHex string) string {
 	return strings.Join([]string{scheme, "req", method, pathQuery, ts, nonce, nodeID, bodyHex}, "\n")
-}
-
-// canonicalResponse is what a responder signs. It covers the caller's nonce,
-// which is what makes it proof of liveness rather than a replayable
-// recording, and the body digest, which makes the peer list it carries
-// tamper-evident.
-func canonicalResponse(pathQuery, ts, nonce, nodeID, bodyHex string) string {
-	return strings.Join([]string{scheme, "resp", pathQuery, ts, nonce, nodeID, bodyHex}, "\n")
 }
 
 func bodyDigest(body []byte) string {
@@ -143,33 +135,6 @@ func (s *Signer) VerifyRequest(r *http.Request, body []byte) (string, string, er
 		return "", "", ErrBadProof
 	}
 	return nonce, node, nil
-}
-
-func (s *Signer) SignResponse(h http.Header, pq, nonce string, body []byte) {
-	ts := strconv.FormatInt(s.now().Unix(), 10)
-	h.Set(HeaderNode, s.nodeID)
-	h.Set(HeaderTs, ts)
-	h.Set(HeaderAuth, s.mac(canonicalResponse(pq, ts, nonce, s.nodeID, bodyDigest(body))))
-}
-
-func (s *Signer) VerifyResponse(h http.Header, pq, nonce string, body []byte) error {
-	auth := h.Get(HeaderAuth)
-	ts := h.Get(HeaderTs)
-	node := h.Get(HeaderNode)
-	if auth == "" && ts == "" && node == "" {
-		return ErrNoProof
-	}
-	if err := s.checkSkew(ts); err != nil {
-		return err
-	}
-	if node == "" {
-		return ErrBadProof
-	}
-	want := s.mac(canonicalResponse(pq, ts, nonce, node, bodyDigest(body)))
-	if !hmac.Equal([]byte(auth), []byte(want)) {
-		return ErrBadProof
-	}
-	return nil
 }
 
 func (s *Signer) checkSkew(ts string) error {

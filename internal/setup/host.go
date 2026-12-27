@@ -6,7 +6,6 @@ import (
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -20,6 +19,7 @@ import (
 	"github.com/janit/viiwork/v2/internal/gpu"
 	"github.com/janit/viiwork/v2/internal/setup/discover"
 	"github.com/janit/viiwork/v2/internal/setup/install"
+	"github.com/janit/viiwork/v2/internal/update"
 	"github.com/janit/viiwork/v2/mesh"
 )
 
@@ -55,7 +55,7 @@ func DefaultHost(version, llamaPin, llamaSHA256 string, out io.Writer) Host {
 		GitHubToken: func() string { return os.Getenv("GITHUB_TOKEN") },
 		// Downloads from GitHub honour HTTPS_PROXY; the node-facing client
 		// above never uses a proxy.
-		Download: downloadClient(),
+		Download: update.DownloadClient(),
 		Path:     os.Getenv("PATH"),
 		Signals: func(ctx context.Context) (context.Context, context.CancelFunc) {
 			return signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -111,13 +111,4 @@ func lanPeers(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return f.Candidates(ctx)
-}
-
-// downloadClient fetches from GitHub: through HTTPS_PROXY when one is set,
-// and never waiting forever for a server that accepted the connection but
-// sends nothing (install.Fetch watches the body the same way).
-func downloadClient() *http.Client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.ResponseHeaderTimeout = time.Minute
-	return &http.Client{Transport: tr}
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"github.com/janit/viiwork/v2/internal/clientuse"
@@ -44,8 +45,8 @@ func (k MeshKeys) Open() bool { return k.Primary == nil }
 // mesh.secret_prev_env and enforces the mesh-mode rules: a secret or
 // mesh.open, never both and never neither.
 func (c *Config) MeshKeys(lookupEnv func(string) (string, bool)) (MeshKeys, error) {
-	primaryEnv := orDefault(c.Mesh.SecretEnv, DefaultMeshSecretEnv)
-	prevEnv := orDefault(c.Mesh.SecretPrevEnv, DefaultMeshSecretPrevEnv)
+	primaryEnv := cmp.Or(c.Mesh.SecretEnv, DefaultMeshSecretEnv)
+	prevEnv := cmp.Or(c.Mesh.SecretPrevEnv, DefaultMeshSecretPrevEnv)
 
 	var keys MeshKeys
 	if v, ok := lookupEnv(primaryEnv); ok && v != "" {
@@ -75,13 +76,6 @@ func (c *Config) MeshKeys(lookupEnv func(string) (string, bool)) (MeshKeys, erro
 		return MeshKeys{}, fmt.Errorf("mesh.secret_enforce %q requires %s: levels below full exist only for adding a secret to a running open mesh", c.Mesh.SecretEnforce, primaryEnv)
 	}
 	return keys, nil
-}
-
-func orDefault(v, def string) string {
-	if v == "" {
-		return def
-	}
-	return v
 }
 
 func decodeKey(env, v string) ([]byte, error) {

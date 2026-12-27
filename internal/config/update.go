@@ -16,10 +16,6 @@ import (
 // to, and the config may already carry keys only that release knows; strict
 // validation belongs to the binary that actually runs.
 func PeekUpdate(path string) (stateDir string, enabled bool, err error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", false, err
-	}
 	var peek struct {
 		Node struct {
 			StateDir string `yaml:"state_dir"`
@@ -28,7 +24,7 @@ func PeekUpdate(path string) (stateDir string, enabled bool, err error) {
 			Enabled bool `yaml:"enabled"`
 		} `yaml:"update"`
 	}
-	if err := yaml.Unmarshal(b, &peek); err != nil {
+	if err := peekYAML(path, &peek); err != nil {
 		return "", false, err
 	}
 	stateDir = peek.Node.StateDir
@@ -66,16 +62,12 @@ type UpdateConfig struct {
 // as Validate does. The host's engine helper reads it: it verifies releases itself,
 // from the same source as the node.
 func PeekSource(path string) (string, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
 	var peek struct {
 		Update struct {
 			Source string `yaml:"source"`
 		} `yaml:"update"`
 	}
-	if err := yaml.Unmarshal(b, &peek); err != nil {
+	if err := peekYAML(path, &peek); err != nil {
 		return "", err
 	}
 	src := peek.Update.Source
@@ -90,16 +82,12 @@ func PeekSource(path string) (string, error) {
 // The host's engine helper reads it to stage through the same parrot as the
 // node.
 func PeekParrotAPI(path string) (string, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
 	var peek struct {
 		ViiworkParrot struct {
 			API string `yaml:"api"`
 		} `yaml:"viiwork_parrot"`
 	}
-	if err := yaml.Unmarshal(b, &peek); err != nil {
+	if err := peekYAML(path, &peek); err != nil {
 		return "", err
 	}
 	api := peek.ViiworkParrot.API
@@ -151,4 +139,13 @@ func (c *Config) ConfirmWindow() time.Duration {
 		total += d
 	}
 	return total
+}
+
+// peekYAML decodes the keys v names from a config file and ignores the rest.
+func peekYAML(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return yaml.Unmarshal(b, v)
 }

@@ -67,7 +67,6 @@ type Stager struct {
 	// requirements against the engine that image carries, in place of
 	// Engines: there the release is the image, engine included.
 	PrepareImage func(ctx context.Context, version string, required map[string]string) error
-	MaxArchive   int64 // 0 = 512 MiB
 }
 
 // BuildInfo is what `viiwork --build-info` prints.
@@ -98,10 +97,6 @@ func (st *Stager) Stage(ctx context.Context, version string) error {
 	}
 	if !slices.Contains(release.Targets, st.Target) {
 		return fmt.Errorf("no release is built for %s/%s", st.Target.OS, st.Target.Arch)
-	}
-	max := st.MaxArchive
-	if max <= 0 {
-		max = defaultMaxArchive
 	}
 	name := release.ArchiveName(version, st.Target)
 	local := &localRelease{st: st, version: version}
@@ -136,7 +131,7 @@ func (st *Stager) Stage(ctx context.Context, version string) error {
 	// The archive: parrot's when it matches the signed sums, else GitHub's.
 	var archive []byte
 	if st.Local != nil {
-		a, err := local.read(ctx, name, max)
+		a, err := local.read(ctx, name, defaultMaxArchive)
 		if err == nil {
 			if cerr := parsed.Check(name, bytes.NewReader(a)); cerr != nil {
 				err = fmt.Errorf("%w: %v", ErrUnverified, cerr)
@@ -155,7 +150,7 @@ func (st *Stager) Stage(ctx context.Context, version string) error {
 		}
 	}
 	if archive == nil {
-		a, err := st.get(ctx, version, name, max)
+		a, err := st.get(ctx, version, name, defaultMaxArchive)
 		if err != nil {
 			return err
 		}
@@ -164,7 +159,7 @@ func (st *Stager) Stage(ctx context.Context, version string) error {
 		}
 		archive = a
 	}
-	files, err := release.ReadArchive(bytes.NewReader(archive), strings.TrimSuffix(name, ".tar.gz"), max)
+	files, err := release.ReadArchive(bytes.NewReader(archive), strings.TrimSuffix(name, ".tar.gz"), defaultMaxArchive)
 	if err != nil {
 		return fmt.Errorf("%w: %s: %v", ErrUnverified, name, err)
 	}

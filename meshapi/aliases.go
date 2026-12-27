@@ -1,6 +1,7 @@
 package meshapi
 
 import (
+	"cmp"
 	"regexp"
 	"time"
 )
@@ -99,22 +100,7 @@ func ValidAliasName(name string) bool { return aliasNameRE.MatchString(name) }
 // rule: higher Ver wins; on equal Ver, higher TS; on equal TS, the larger By.
 // It returns +1 when a wins, -1 when b wins, and 0 on a tie in all three.
 func CompareAliasEntries(a, b AliasEntry) int {
-	switch {
-	case a.Ver != b.Ver:
-		return winner(a.Ver > b.Ver)
-	case a.TS != b.TS:
-		return winner(a.TS > b.TS)
-	case a.By != b.By:
-		return winner(a.By > b.By)
-	}
-	return 0
-}
-
-func winner(aWins bool) int {
-	if aWins {
-		return 1
-	}
-	return -1
+	return cmp.Or(cmp.Compare(a.Ver, b.Ver), cmp.Compare(a.TS, b.TS), cmp.Compare(a.By, b.By))
 }
 
 // IsAliasConflict reports two writes that never saw each other: the same Ver

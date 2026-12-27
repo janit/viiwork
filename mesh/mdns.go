@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -127,12 +128,7 @@ func entriesToCandidates(entries []*mdns.ServiceEntry, self netip.Addr) []string
 }
 
 func hasNodeTXT(fields []string) bool {
-	for _, f := range fields {
-		if strings.HasPrefix(f, "node=") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(fields, func(f string) bool { return strings.HasPrefix(f, "node=") })
 }
 
 // interfaceWithAddr finds the interface holding ip.

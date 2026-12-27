@@ -118,19 +118,7 @@ func loadAndValidate(s engine.Spec) error {
 // failure is an error (the supervisor's respawn path); any other status is
 // "not ready" with the status as the reason.
 func (e *Engine) Probe(ctx context.Context, addr string) (engine.Probe, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/health", nil)
-	if err != nil {
-		return engine.Probe{}, err
-	}
-	resp, err := e.client.Do(req)
-	if err != nil {
-		return engine.Probe{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusOK {
-		return engine.Probe{Ready: true, Progress: -1}, nil
-	}
-	return engine.Probe{Progress: -1, Reason: fmt.Sprintf("health returned HTTP %d", resp.StatusCode)}, nil
+	return engine.ProbeOK(ctx, e.client, addr, "/health", "health")
 }
 
 // Load is immediate: the backend has no weights and no load phase, and the

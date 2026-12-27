@@ -17,6 +17,7 @@ import (
 	"bufio"
 	"bytes"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -130,7 +131,7 @@ func parseVMStat(out []byte, totalBytes int64) (usedMB int64) {
 			continue
 		}
 		name = strings.TrimSpace(name)
-		if !contains(vmStatAvailable, name) {
+		if !slices.Contains(vmStatAvailable, name) {
 			continue
 		}
 		v, err := strconv.ParseInt(strings.Trim(strings.TrimSpace(value), "."), 10, 64)
@@ -148,13 +149,4 @@ func parseVMStat(out []byte, totalBytes int64) (usedMB int64) {
 		return 0
 	}
 	return used / (1 << 20)
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }

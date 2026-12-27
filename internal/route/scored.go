@@ -38,6 +38,7 @@ const (
 
 type scoredCand struct {
 	local    bool
+	name     string // the host's node name, this node's own when local
 	rep      capacity.Report
 	ov, rate float64
 	scored   bool
@@ -60,7 +61,7 @@ func (r *Router) pickScoredLocked(req Request, backends []LocalBackend, localEli
 		}
 	}
 	if localEligible && localHasFree(req, backends) {
-		c := scoredCand{local: true}
+		c := scoredCand{local: true, name: r.c.Self}
 		if pool > 0 {
 			c.ov, c.rate, c.scored = ovs[0], rates[0], true
 		}
@@ -81,7 +82,7 @@ func (r *Router) pickScoredLocked(req Request, backends []LocalBackend, localEli
 		if free <= 0 || len(cands) == maxScored {
 			continue
 		}
-		cands = append(cands, scoredCand{rep: rep, ov: float64(mc.TTFTOverheadMs), rate: float64(mc.PrefillMsPer1k),
+		cands = append(cands, scoredCand{rep: rep, name: rep.Node, ov: float64(mc.TTFTOverheadMs), rate: float64(mc.PrefillMsPer1k),
 			scored: scored, rttMs: float64(rep.RTT) / float64(time.Millisecond)})
 	}
 	if pool == 0 || len(cands) == 0 {
@@ -98,11 +99,7 @@ func (r *Router) pickScoredLocked(req Request, backends []LocalBackend, localEli
 			learning[nl] = i
 			nl++
 		}
-		name := c.rep.Node
-		if c.local {
-			name = r.c.Self
-		}
-		warmCand = warmCand || (warm.ok && (name == warm.last || name == warm.replica))
+		warmCand = warmCand || (warm.ok && (c.name == warm.last || c.name == warm.replica))
 	}
 	pick, why := -1, "weighted"
 	// No trickle away from a host that holds the session's state: a newcomer
@@ -117,11 +114,7 @@ func (r *Router) pickScoredLocked(req Request, backends []LocalBackend, localEli
 			if !c.scored {
 				ov, rate = medOv, medRate
 			}
-			name := c.rep.Node
-			if c.local {
-				name = r.c.Self
-			}
-			pred[i] = warm.pred(name, ov, req.EstK, c.rttMs, max(ov+rate*req.EstK+c.rttMs, 1))
+			pred[i] = warm.pred(c.name, ov, req.EstK, c.rttMs, max(ov+rate*req.EstK+c.rttMs, 1))
 			if i == 0 || pred[i] < best {
 				best = pred[i]
 			}
@@ -139,11 +132,7 @@ func (r *Router) pickScoredLocked(req Request, backends []LocalBackend, localEli
 				if pred[i] > limit {
 					continue
 				}
-				name := c.rep.Node
-				if c.local {
-					name = r.c.Self
-				}
-				if h := rendezvous(req.SessionKey, name); pick < 0 || h > top {
+				if h := rendezvous(req.SessionKey, c.name); pick < 0 || h > top {
 					pick, top = i, h
 				}
 			}
@@ -244,7 +233,7 @@ func median(xs []float64) float64 {
 
 func logScoredPick(req Request, cands []scoredCand, pick int, why string, medOv, medRate float64) {
 	for i, c := range cands {
-		name := c.rep.Node
+		name := c.name
 		if c.local {
 			name = "local"
 		}

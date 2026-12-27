@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,13 +61,7 @@ func NewNVIDIACollector(history *History, broadcaster *Broadcaster, run Runner) 
 		}
 		c.args = args
 		c.available.Store(true)
-		hasPower := false
-		for _, s := range samples {
-			if s.PowerW > 0 {
-				hasPower = true
-				break
-			}
-		}
+		hasPower := anyPower(samples)
 		c.powerAvailable.Store(hasPower)
 		c.logger.Printf("nvidia-smi available, GPU metrics enabled (per-GPU power: %v)", hasPower)
 		c.Sample(context.Background())
@@ -99,8 +94,13 @@ func (c *NVIDIACollector) Available() bool { return c.available.Load() }
 // PowerAvailable reports whether samples carry per-GPU wattage.
 func (c *NVIDIACollector) PowerAvailable() bool { return c.powerAvailable.Load() }
 
-// streamEvent is the live event StatCollector.Sample broadcasts, field for
-// field: the dashboards parse this shape whichever vendor produced it.
+// anyPower reports whether any sample carries wattage.
+func anyPower(samples []GPUSample) bool {
+	return slices.ContainsFunc(samples, func(s GPUSample) bool { return s.PowerW > 0 })
+}
+
+// streamEvent is the live event a collector's Sample broadcasts: the
+// dashboards parse this shape whichever vendor produced it.
 func streamEvent(now int64, samples []GPUSample) []byte {
 	type streamGPU struct {
 		Util       float64 `json:"util"`

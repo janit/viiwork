@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/janit/viiwork/v2/internal/api"
 )
 
 const passRules = `
@@ -146,7 +148,7 @@ func TestPassthroughRefusalRelayed(t *testing.T) {
 }
 
 func TestLastUserContentParts(t *testing.T) {
-	got := lastUserContent([]byte(`{"messages":[{"role":"user","content":"old"},
+	_, got := api.UserTexts([]byte(`{"messages":[{"role":"user","content":"old"},
 		{"role":"user","content":[{"type":"image_url","image_url":{"url":"x"}},{"type":"text","text":"a"},{"type":"text","text":"b"}]},
 		{"role":"tool","content":"t"}]}`))
 	if got != "a\nb" {
@@ -155,13 +157,13 @@ func TestLastUserContentParts(t *testing.T) {
 }
 
 func TestFirstUserContent(t *testing.T) {
-	got := firstUserContent([]byte(`{"messages":[{"role":"system","content":"s"},
+	got, _ := api.UserTexts([]byte(`{"messages":[{"role":"system","content":"s"},
 		{"role":"user","content":[{"type":"text","text":"the task"}]},
 		{"role":"assistant","content":"x"},{"role":"user","content":"later"}]}`))
 	if got != "the task" {
 		t.Fatalf("got %q", got)
 	}
-	if got := firstUserContent([]byte(`{"messages":[{"role":"system","content":"s"}]}`)); got != "" {
+	if got, _ := api.UserTexts([]byte(`{"messages":[{"role":"system","content":"s"}]}`)); got != "" {
 		t.Fatalf("no user message: got %q", got)
 	}
 }

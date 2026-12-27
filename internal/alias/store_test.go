@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/janit/viiwork/v2/internal/durable"
 	"github.com/janit/viiwork/v2/meshapi"
 )
 
@@ -194,7 +195,7 @@ func TestStorePersistFailure(t *testing.T) {
 		if fail {
 			return errors.New("rename failed")
 		}
-		return writeFileDurable(dir, name, data)
+		return durable.WriteFile(dir, name, data)
 	}
 	s, err := openWith(dir, "gb1", clk.now, writer)
 	if err != nil {

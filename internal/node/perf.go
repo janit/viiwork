@@ -58,27 +58,28 @@ func sessionModels(models []config.Model) []sessionshare.Model {
 
 // usageReporting is how the engine serving model reports usage.
 func (n *Node) usageReporting(model string) engine.UsageReporting {
-	for _, m := range n.runningConfig().Models {
-		if m.Name == model {
-			if e, ok := engine.Lookup(m.Engine); ok {
-				return engine.UsageOf(e)
-			}
-			break
-		}
+	if e, ok := n.engineOf(model); ok {
+		return engine.UsageOf(e)
 	}
 	return engine.UsageReporting{}
+}
+
+// engineOf is the engine serving model; ok is false for a model this node
+// does not run or an engine that is not registered.
+func (n *Node) engineOf(model string) (engine.Engine, bool) {
+	for _, m := range n.runningConfig().Models {
+		if m.Name == model {
+			return engine.Lookup(m.Engine)
+		}
+	}
+	return nil, false
 }
 
 // separatesReasoning reports whether the engine serving model streams
 // reasoning apart from the answer.
 func (n *Node) separatesReasoning(model string) bool {
-	for _, m := range n.runningConfig().Models {
-		if m.Name == model {
-			e, ok := engine.Lookup(m.Engine)
-			return ok && engine.SeparatesReasoning(e)
-		}
-	}
-	return false
+	e, ok := n.engineOf(model)
+	return ok && engine.SeparatesReasoning(e)
 }
 
 // perfSaveLoop writes changed baselines once a minute and once at stop. A

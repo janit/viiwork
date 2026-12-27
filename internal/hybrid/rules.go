@@ -3,6 +3,7 @@ package hybrid
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -109,15 +110,6 @@ type Step struct {
 
 // IsCall reports whether the step reaches a model.
 func (s Step) IsCall() bool { return s.Model != "" }
-
-// index is the position of every step name.
-func (r *Rules) index() map[string]int {
-	m := make(map[string]int, len(r.Steps))
-	for i, s := range r.Steps {
-		m[s.Name] = i
-	}
-	return m
-}
 
 // Load reads and validates a rules file. Every error names the YAML path
 // (steps[1].when: ...), the strata discipline: the operator edits the file
@@ -232,39 +224,25 @@ func Parse(raw []byte, self string) (*Rules, error) {
 		if rs.Threshold != nil {
 			s.Threshold = *rs.Threshold
 		}
-		if rs.Timeout != "" {
-			d, err := time.ParseDuration(rs.Timeout)
-			if err != nil {
-				return nil, fmt.Errorf("steps[%d].timeout %q: %w", i, rs.Timeout, err)
-			}
-			s.Timeout = d
+		if err := parseDuration(fmt.Sprintf("steps[%d].timeout", i), rs.Timeout, &s.Timeout); err != nil {
+			return nil, err
 		}
-		if rs.Wait != "" {
-			d, err := time.ParseDuration(rs.Wait)
-			if err != nil {
-				return nil, fmt.Errorf("steps[%d].wait %q: %w", i, rs.Wait, err)
-			}
-			s.Wait = d
+		if err := parseDuration(fmt.Sprintf("steps[%d].wait", i), rs.Wait, &s.Wait); err != nil {
+			return nil, err
 		}
 		r.Steps[i] = s
 	}
 	if doc.Sticky != nil {
 		st := &Sticky{TTL: DefaultStickyTTL, Unless: doc.Sticky.Unless}
-		if doc.Sticky.TTL != "" {
-			d, err := time.ParseDuration(doc.Sticky.TTL)
-			if err != nil {
-				return nil, fmt.Errorf("sticky.ttl %q: %w", doc.Sticky.TTL, err)
-			}
-			st.TTL = d
+		if err := parseDuration("sticky.ttl", doc.Sticky.TTL, &st.TTL); err != nil {
+			return nil, err
 		}
 		r.Sticky = st
 	}
-	if a := doc.Availability; a != nil && a.FailAfter != "" {
-		d, err := time.ParseDuration(a.FailAfter)
-		if err != nil {
-			return nil, fmt.Errorf("availability.fail_after %q: %w", a.FailAfter, err)
+	if a := doc.Availability; a != nil {
+		if err := parseDuration("availability.fail_after", a.FailAfter, &r.FailAfter); err != nil {
+			return nil, err
 		}
-		r.FailAfter = d
 	}
 	if err := r.Validate(self); err != nil {
 		return nil, err
@@ -297,9 +275,6 @@ func (r *Rules) Validate(self string) error {
 			return fmt.Errorf("%s: a step is a call step (model:) or an answer step (answer:), and this is neither", p)
 		}
 		if call {
-			if s.Model == "" {
-				return fmt.Errorf("%s.model must not be empty", p)
-			}
 			if s.Model == self {
 				return fmt.Errorf("%s.model %q is the hybrid model itself: a step may not call the program that runs it", p, s.Model)
 			}
@@ -384,7 +359,7 @@ func (r *Rules) Validate(self string) error {
 			}
 		}
 		if s.When != "" {
-			if _, err := compileWhen(s.When); err != nil {
+			if _, err := parseWhen(s.When); err != nil {
 				return fmt.Errorf("%s.when: %w", p, err)
 			}
 		}
@@ -395,7 +370,7 @@ func (r *Rules) Validate(self string) error {
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		p := fmt.Sprintf("steps[%d]", i)
-		for _, jump := range []struct{ key, to string }{{"on_timeout", s.OnTimeout}, {"on_error", s.OnError}} {
+		for _, jump := range []struct{ key, to string }{{"on_timeout", s.OnTimeout}, {"on_error", s.OnError}, {"on_busy", s.OnBusy}} {
 			if jump.to == "" {
 				continue
 			}
@@ -409,16 +384,8 @@ func (r *Rules) Validate(self string) error {
 		}
 		// on_busy hands the client's request on, so its target must forward
 		// it too; later-only, like the jumps, so a chain of them ends.
-		if s.OnBusy != "" {
-			j, ok := seen[s.OnBusy]
-			switch {
-			case !ok:
-				return fmt.Errorf("%s.on_busy %q names no step", p, s.OnBusy)
-			case j <= i:
-				return fmt.Errorf("%s.on_busy %q must name a later step (steps[%d] is not)", p, s.OnBusy, j)
-			case !r.Steps[j].Passthrough:
-				return fmt.Errorf("%s.on_busy %q must name a passthrough step (it takes the client's whole request)", p, s.OnBusy)
-			}
+		if s.OnBusy != "" && !r.Steps[seen[s.OnBusy]].Passthrough {
+			return fmt.Errorf("%s.on_busy %q must name a passthrough step (it takes the client's whole request)", p, s.OnBusy)
 		}
 	}
 	if r.FailAfter < 0 {
@@ -429,15 +396,11 @@ func (r *Rules) Validate(self string) error {
 			return fmt.Errorf("sticky.ttl must be > 0")
 		}
 		if st.Unless != "" {
-			if _, err := compileWhen(st.Unless); err != nil {
+			if _, err := parseWhen(st.Unless); err != nil {
 				return fmt.Errorf("sticky.unless: %w", err)
 			}
 		}
-		passthrough := false
-		for i := range r.Steps {
-			passthrough = passthrough || r.Steps[i].Passthrough
-		}
-		if !passthrough {
+		if !slices.ContainsFunc(r.Steps, func(s Step) bool { return s.Passthrough }) {
 			return fmt.Errorf("sticky: the rules have no passthrough step, and only a passthrough step's choice is kept")
 		}
 	}
@@ -447,18 +410,22 @@ func (r *Rules) Validate(self string) error {
 	// finish — it answers an empty 200 forever — so it is refused here.
 	// A rules file of call steps only also finishes (the last result
 	// answers), and one answer step anywhere is enough.
-	hasTerminal := false
-	for i := range r.Steps {
-		if r.Steps[i].Answer != "" || r.Steps[i].When == "" {
-			hasTerminal = true
-			break
-		}
-	}
-	if !hasTerminal {
+	if !slices.ContainsFunc(r.Steps, func(s Step) bool { return s.Answer != "" || s.When == "" }) {
 		return fmt.Errorf("rules: steps: the program needs a terminal path: at least one answer step, or one step with no when (a program whose every step can be skipped answers nothing)")
 	}
 	return nil
 }
 
-// compileWhen parses a when template once, at load.
-func compileWhen(when string) (*whenTemplate, error) { return parseWhen(when) }
+// parseDuration reads a duration key into d and leaves d alone when the key
+// is unset. path is the key's YAML path, which the error names.
+func parseDuration(path, value string, d *time.Duration) error {
+	if value == "" {
+		return nil
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return fmt.Errorf("%s %q: %w", path, value, err)
+	}
+	*d = parsed
+	return nil
+}

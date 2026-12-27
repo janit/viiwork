@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -326,10 +327,7 @@ var lazyDue = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 // host can take its next turn warm while this node is away.
 func (m *Manager) Flush(ctx context.Context) {
 	m.mu.Lock()
-	ws := make([]*worker, 0, len(m.workers))
-	for _, w := range m.workers {
-		ws = append(ws, w)
-	}
+	ws := slices.Collect(maps.Values(m.workers))
 	m.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, w := range ws {
@@ -402,12 +400,8 @@ func (m *Manager) SetModels(models []Model) {
 			// Settings changed, the store did not: what the backends hold
 			// and the counters carry over.
 			cur.mu.Lock()
-			for k, v := range cur.imported {
-				md.imported[k] = v
-			}
-			for k, v := range cur.turns {
-				md.turns[k] = v
-			}
+			maps.Copy(md.imported, cur.imported)
+			maps.Copy(md.turns, cur.turns)
 			md.costs = slices.Clone(cur.costs)
 			cur.mu.Unlock()
 			for _, c := range []struct{ to, from *atomic.Int64 }{
@@ -742,21 +736,13 @@ func (m *Manager) push(ctx context.Context, j job) {
 	var t kvshare.Transport
 	var man *kvshare.Manifest
 	if hasPeer {
-		t = guardStall(kvshare.NewHTTPTransport(kvshare.HTTPOptions{
-			Query: url.Values{"model": {j.model}},
-			Sign:  m.d.Sign,
-		}), sendStall)
+		t = m.peerTransport(j.model)
 		// What the peer holds first: a peer that cannot answer costs no
 		// save (which pauses the backend) unless the save is kept here too,
 		// and the save id it holds is the base the engine may write a
 		// delta against.
 		var err error
-		mctx, mcancel := context.WithTimeout(ctx, manifestTimeout)
-		man, err = t.Manifest(mctx, addr, j.key)
-		mcancel()
-		if err != nil {
-			md.pushFails.Add(1)
-			m.failf("push", peer, "%s: asking %s what it holds of session %s: %v", j.model, peer, j.key, err)
+		if man, err = m.askManifest(ctx, md, t, peer, addr, j); err != nil {
 			if !md.cfg.Local {
 				return
 			}
@@ -827,17 +813,43 @@ func (m *Manager) push(ctx context.Context, j job) {
 	default:
 		err = fmt.Errorf("a delta against %s, which neither %s nor this node holds", base, peer)
 	}
-	if err == nil {
-		md.bytesSent.Add(res.Plan.Data)
-		md.pushes.Add(1)
-		if logging.DebugEnabled() {
-			m.d.Logf("[debug] kv_share: %s: session %s to %s (%s): %d of %d MiB in %d ms (save %d ms)", j.model, j.key, peer, kind,
-				res.Plan.Data>>20, res.Plan.Size>>20, time.Since(savedAt).Milliseconds(), savedAt.Sub(start).Milliseconds())
-		}
+	m.pushDone(md, j, peer, kind, res, err, savedAt, start)
+}
+
+// peerTransport is the transport a session of model is sent to a peer over.
+func (m *Manager) peerTransport(model string) kvshare.Transport {
+	return guardStall(kvshare.NewHTTPTransport(kvshare.HTTPOptions{
+		Query: url.Values{"model": {model}},
+		Sign:  m.d.Sign,
+	}), sendStall)
+}
+
+// askManifest asks peer what it holds of j's session, within
+// manifestTimeout. A failure is counted and logged here.
+func (m *Manager) askManifest(ctx context.Context, md *model, t kvshare.Transport, peer, addr string, j job) (*kvshare.Manifest, error) {
+	ctx, cancel := context.WithTimeout(ctx, manifestTimeout)
+	defer cancel()
+	man, err := t.Manifest(ctx, addr, j.key)
+	if err != nil {
+		md.pushFails.Add(1)
+		m.failf("push", peer, "%s: asking %s what it holds of session %s: %v", j.model, peer, j.key, err)
+	}
+	return man, err
+}
+
+// pushDone counts and logs how sending j's session to peer ended.
+func (m *Manager) pushDone(md *model, j job, peer, kind string, res kvshare.PushResult, err error, savedAt, start time.Time) {
+	if err != nil {
+		md.pushFails.Add(1)
+		m.failf("push", peer, "%s: sending session %s to %s: %v", j.model, j.key, peer, err)
 		return
 	}
-	md.pushFails.Add(1)
-	m.failf("push", peer, "%s: sending session %s to %s: %v", j.model, j.key, peer, err)
+	md.bytesSent.Add(res.Plan.Data)
+	md.pushes.Add(1)
+	if logging.DebugEnabled() {
+		m.d.Logf("[debug] kv_share: %s: session %s to %s (%s): %d of %d MiB in %d ms (save %d ms)", j.model, j.key, peer, kind,
+			res.Plan.Data>>20, res.Plan.Size>>20, time.Since(savedAt).Milliseconds(), savedAt.Sub(start).Milliseconds())
+	}
 }
 
 // dropRejected removes the replica of session k when the engine refused it
@@ -1016,10 +1028,7 @@ func (m *Manager) pushSlot(ctx context.Context, md *model, j job, peer, addr str
 	var t kvshare.Transport
 	var man *kvshare.Manifest
 	if peer != "" && addr != "" {
-		t = guardStall(kvshare.NewHTTPTransport(kvshare.HTTPOptions{
-			Query: url.Values{"model": {j.model}},
-			Sign:  m.d.Sign,
-		}), sendStall)
+		t = m.peerTransport(j.model)
 	}
 	// What the peer holds first: a peer that cannot answer costs no save
 	// (which pauses the backend), unless the save is kept here too. Not for
@@ -1027,12 +1036,7 @@ func (m *Manager) pushSlot(ctx context.Context, md *model, j job, peer, addr str
 	// asked after the save.
 	if t != nil && !j.claimed {
 		var err error
-		mctx, mcancel := context.WithTimeout(ctx, manifestTimeout)
-		man, err = t.Manifest(mctx, addr, j.key)
-		mcancel()
-		if err != nil {
-			md.pushFails.Add(1)
-			m.failf("push", peer, "%s: asking %s what it holds of session %s: %v", j.model, peer, j.key, err)
+		if man, err = m.askManifest(ctx, md, t, peer, addr, j); err != nil {
 			if !md.cfg.Local {
 				return
 			}
@@ -1095,12 +1099,7 @@ func (m *Manager) pushSlot(ctx context.Context, md *model, j job, peer, addr str
 			defer cancel()
 			if t != nil {
 				var err error
-				mctx, mcancel := context.WithTimeout(ctx, manifestTimeout)
-				man, err = t.Manifest(mctx, addr, j.key)
-				mcancel()
-				if err != nil {
-					md.pushFails.Add(1)
-					m.failf("push", peer, "%s: asking %s what it holds of session %s: %v", j.model, peer, j.key, err)
+				if man, err = m.askManifest(ctx, md, t, peer, addr, j); err != nil {
 					t = nil
 				}
 			}
@@ -1126,17 +1125,7 @@ func (m *Manager) sendSlot(ctx context.Context, md *model, j job, t kvshare.Tran
 	if se := (*kvshare.StatusError)(nil); errors.As(err, &se) && se.Code == http.StatusConflict {
 		md.mismatched.Store(peer, m.d.Now().Add(mismatchBackoff))
 	}
-	if err != nil {
-		md.pushFails.Add(1)
-		m.failf("push", peer, "%s: sending session %s to %s: %v", j.model, j.key, peer, err)
-		return
-	}
-	md.bytesSent.Add(res.Plan.Data)
-	md.pushes.Add(1)
-	if logging.DebugEnabled() {
-		m.d.Logf("[debug] kv_share: %s: session %s to %s (diff): %d of %d MiB in %d ms (save %d ms)", j.model, j.key, peer,
-			res.Plan.Data>>20, res.Plan.Size>>20, time.Since(savedAt).Milliseconds(), savedAt.Sub(start).Milliseconds())
-	}
+	m.pushDone(md, j, peer, "diff", res, err, savedAt, start)
 }
 
 // saveDisplaced saves the session whose conversation b's claimed slot

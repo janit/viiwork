@@ -3,6 +3,7 @@ package alias
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -183,12 +184,7 @@ func (r *Resolver) real(name string) bool {
 // isPipeline reports whether name is one of this node's pipeline virtual
 // models.
 func (r *Resolver) isPipeline(name string) bool {
-	for _, p := range r.pipelineNames() {
-		if p == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.pipelineNames(), name)
 }
 
 // Resolve is proxy.Resolver (asserted in internal/node, which wires it). It runs on every request, so a name that is not
@@ -319,7 +315,7 @@ func (r *Resolver) Info() []meshapi.AliasInfo {
 			Name:      name,
 			Target:    e.Target,
 			Fallbacks: copyStrings(e.Fallbacks),
-			UpdatedAt: formatUpdatedAt(e.TS),
+			UpdatedAt: meshapi.FormatAliasTime(e.TS),
 			UpdatedBy: e.By,
 			State:     meshapi.AliasStateUnavailable,
 		}
@@ -408,12 +404,6 @@ func (r *Resolver) ValidateWrite(name string, req meshapi.AliasWriteRequest) err
 		return conflictf("alias %q is too large to gossip (%d bytes, limit %d)", name, len(raw), maxBroadcastBytes)
 	}
 	return nil
-}
-
-// formatUpdatedAt renders an entry's TS as RFC 3339 in UTC with milliseconds
-// (Decision 9): two writes in one second stay distinguishable.
-func formatUpdatedAt(ts int64) string {
-	return meshapi.FormatAliasTime(ts)
 }
 
 func liveNames(t meshapi.AliasTable) []string {

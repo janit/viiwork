@@ -63,20 +63,32 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
-func (c *HTTPCaller) chat(ctx context.Context, req CallRequest) (CallResult, error) {
+// chatReply is what is read from a chat leg's whole (not streamed) reply.
+type chatReply struct {
+	Choices []struct {
+		Message chatMessage `json:"message"`
+	} `json:"choices"`
+}
+
+// chatBody is the chat leg's request: the step's prompt as the system
+// message and its input as the user's.
+func chatBody(req CallRequest, stream bool) map[string]any {
 	body := map[string]any{
 		"model":    req.Model,
 		"messages": []chatMessage{{Role: "system", Content: req.Prompt}, {Role: "user", Content: req.Input}},
 	}
+	if stream {
+		body["stream"] = true
+	}
 	if req.Temperature != 0 {
 		body["temperature"] = req.Temperature
 	}
-	var out struct {
-		Choices []struct {
-			Message chatMessage `json:"message"`
-		} `json:"choices"`
-	}
-	if err := c.post(ctx, "/v1/chat/completions", body, &out); err != nil {
+	return body
+}
+
+func (c *HTTPCaller) chat(ctx context.Context, req CallRequest) (CallResult, error) {
+	var out chatReply
+	if err := c.post(ctx, "/v1/chat/completions", chatBody(req, false), &out); err != nil {
 		return CallResult{}, err
 	}
 	if len(out.Choices) == 0 {
@@ -96,24 +108,13 @@ func (c *HTTPCaller) systemOne(ctx context.Context, req CallRequest) (CallResult
 	if len(req.Choices) > 0 {
 		return c.choice(ctx, req, state)
 	}
-	body := map[string]any{
-		"model": req.Model,
-		"state": state,
-		"questions": map[string]any{
-			"q": map[string]any{
-				"type":         "noul",
-				"instructions": req.Question,
-				"criteria":     req.Criteria,
-			},
-		},
-	}
 	var out struct {
 		Answers map[string]struct {
 			Type string   `json:"type"`
 			Noul *float64 `json:"noul"`
 		} `json:"answers"`
 	}
-	if err := c.post(ctx, "/v1/systemone", body, &out); err != nil {
+	if err := c.post(ctx, "/v1/systemone", questionBody(req.Model, state, "noul", req.Question, req.Criteria), &out); err != nil {
 		return CallResult{}, err
 	}
 	a, ok := out.Answers["q"]
@@ -123,21 +124,26 @@ func (c *HTTPCaller) systemOne(ctx context.Context, req CallRequest) (CallResult
 	return CallResult{P: *a.Noul}, nil
 }
 
+// questionBody is the decision leg's request: one question, "q", of the
+// given type over the state, with the criteria that type takes.
+func questionBody(model string, state any, typ, question string, criteria any) map[string]any {
+	return map[string]any{
+		"model": model,
+		"state": state,
+		"questions": map[string]any{
+			"q": map[string]any{
+				"type":         typ,
+				"instructions": question,
+				"criteria":     criteria,
+			},
+		},
+	}
+}
+
 // choice asks the decision leg one choice question: which of req.Choices'
 // labels fits. An answer naming a label that was not offered is an error, so
 // a template never routes on a word the rules do not know.
 func (c *HTTPCaller) choice(ctx context.Context, req CallRequest, state any) (CallResult, error) {
-	body := map[string]any{
-		"model": req.Model,
-		"state": state,
-		"questions": map[string]any{
-			"q": map[string]any{
-				"type":         "choice",
-				"instructions": req.Question,
-				"criteria":     req.Choices,
-			},
-		},
-	}
 	var out struct {
 		Answers map[string]struct {
 			Type          string             `json:"type"`
@@ -146,7 +152,7 @@ func (c *HTTPCaller) choice(ctx context.Context, req CallRequest, state any) (Ca
 			Confidence    float64            `json:"confidence"`
 		} `json:"answers"`
 	}
-	if err := c.post(ctx, "/v1/systemone", body, &out); err != nil {
+	if err := c.post(ctx, "/v1/systemone", questionBody(req.Model, state, "choice", req.Question, req.Choices), &out); err != nil {
 		return CallResult{}, err
 	}
 	a, ok := out.Answers["q"]
@@ -162,15 +168,7 @@ func (c *HTTPCaller) choice(ctx context.Context, req CallRequest, state any) (Ca
 // Stream runs the chat leg as a streaming request, tees every content chunk
 // to sink as it arrives, and returns the whole text.
 func (c *HTTPCaller) Stream(ctx context.Context, req CallRequest, sink func(chunk []byte)) (string, error) {
-	body := map[string]any{
-		"model":    req.Model,
-		"messages": []chatMessage{{Role: "system", Content: req.Prompt}, {Role: "user", Content: req.Input}},
-		"stream":   true,
-	}
-	if req.Temperature != 0 {
-		body["temperature"] = req.Temperature
-	}
-	payload, err := json.Marshal(body)
+	payload, err := json.Marshal(chatBody(req, true))
 	if err != nil {
 		return "", err
 	}
@@ -191,11 +189,7 @@ func (c *HTTPCaller) Stream(ctx context.Context, req CallRequest, sink func(chun
 	}
 	if !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
 		// A model that answered a stream request with JSON: collect it whole.
-		var out struct {
-			Choices []struct {
-				Message chatMessage `json:"message"`
-			} `json:"choices"`
-		}
+		var out chatReply
 		if err := json.NewDecoder(io.LimitReader(resp.Body, maxStepBody)).Decode(&out); err != nil {
 			return "", fmt.Errorf("chat leg %s: %w", req.Model, err)
 		}
@@ -222,7 +216,7 @@ func (c *HTTPCaller) readSSE(r io.Reader, model string, sink func(chunk []byte))
 		if n > 0 {
 			buf = append(buf, readBuf[:n]...)
 			for {
-				line, rest, ok := cutLine(buf)
+				line, rest, ok := bytes.Cut(buf, []byte("\n"))
 				if !ok {
 					break
 				}
@@ -265,14 +259,6 @@ func (c *HTTPCaller) readSSE(r io.Reader, model string, sink func(chunk []byte))
 			return text.String(), fmt.Errorf("chat leg %s: stream: %w", model, err)
 		}
 	}
-}
-
-// cutLine splits at the first \n, reporting whether one was found.
-func cutLine(b []byte) (line, rest []byte, ok bool) {
-	if i := bytes.IndexByte(b, '\n'); i >= 0 {
-		return b[:i], b[i+1:], true
-	}
-	return nil, nil, false
 }
 
 func (c *HTTPCaller) post(ctx context.Context, path string, body, out any) error {

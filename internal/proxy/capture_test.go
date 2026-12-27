@@ -73,8 +73,8 @@ func TestExtractCompletionTokens(t *testing.T) {
 		{"last usage wins", "data: {\"usage\":{\"completion_tokens\":7}}\n\ndata: {\"usage\":{\"completion_tokens\":9}}\n\ndata: [DONE]\n\n", 9, true},
 	}
 	for _, tc := range cases {
-		if got, found := extractCompletionTokens([]byte(tc.body)); got != tc.want || found != tc.found {
-			t.Errorf("%s: = (%d, %v), want (%d, %v)", tc.name, got, found, tc.want, tc.found)
+		if u := extractUsage([]byte(tc.body)); u.completion != tc.want || u.completionOK != tc.found {
+			t.Errorf("%s: = (%d, %v), want (%d, %v)", tc.name, u.completion, u.completionOK, tc.want, tc.found)
 		}
 	}
 }

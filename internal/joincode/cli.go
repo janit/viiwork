@@ -12,8 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/janit/viiwork/v2/internal/config"
-	"github.com/janit/viiwork/v2/internal/plistenv"
+	"github.com/janit/viiwork/v2/internal/nodecli"
 	"github.com/janit/viiwork/v2/meshapi"
 )
 
@@ -52,31 +51,12 @@ func Run(ctx context.Context, args []string, env Env) int {
 		fmt.Fprint(env.Stderr, Usage)
 		return 2
 	}
-	defaults := config.Defaults()
-	port, gossip, envName := defaults.API.Port, defaults.Mesh.BindPort, config.DefaultMeshSecretEnv
-	if *configPath != "" {
-		data, err := env.ReadFile(*configPath)
-		if err != nil {
-			fmt.Fprintf(env.Stderr, "reading %s: %v\n", *configPath, err)
-			return 2
-		}
-		cfg, err := config.Parse(data)
-		if err != nil {
-			fmt.Fprintf(env.Stderr, "%s: %v\n", *configPath, err)
-			return 2
-		}
-		port, gossip = cfg.API.Port, cfg.Mesh.BindPort
-		if cfg.Mesh.SecretEnv != "" {
-			envName = cfg.Mesh.SecretEnv
-		}
-		*open = *open || cfg.Mesh.Open
+	cfg, addr, rc := nodecli.Config(env.Stderr, env.ReadFile, *node, *configPath)
+	if rc != 0 {
+		return rc
 	}
-	if *secretEnv != "" {
-		envName = *secretEnv
-	}
-	if *node == "" {
-		*node = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	}
+	*node, *open = addr, *open || cfg.Mesh.Open
+	gossip, envName := cfg.Mesh.BindPort, nodecli.SecretEnv(cfg, *secretEnv)
 	var st meshapi.NodeStatus
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -93,12 +73,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 	}
 	c := Code{Seed: net.JoinHostPort(st.Addr, strconv.Itoa(gossip))}
 	if !*open {
-		v, ok := env.LookupEnv(envName)
-		if (!ok || v == "") && env.Plist != "" {
-			if data, err := env.ReadFile(env.Plist); err == nil {
-				v, ok = plistenv.Value(data, envName)
-			}
-		}
+		v, ok := nodecli.Secret(env.LookupEnv, env.ReadFile, env.Plist, envName)
 		if !ok || v == "" {
 			where := "load it (set -a; . /etc/viiwork/mesh.env; set +a)"
 			if env.Plist != "" {

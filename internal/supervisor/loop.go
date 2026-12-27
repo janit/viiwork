@@ -115,14 +115,7 @@ func (l *loop) resolveSource() bool {
 		if l.ctx.Err() != nil {
 			return false
 		}
-		b.mu.Lock()
-		if b.ladder == nil {
-			b.ladder = l.newLadder()
-		}
-		b.ladder.MarkDead(err.Error())
-		b.mu.Unlock()
-		b.setPhase("")
-		b.emit("%v", err)
+		l.markDead(err)
 		b.logf("%v", err)
 		<-l.ctx.Done()
 		return false
@@ -158,19 +151,34 @@ func (l *loop) newLadder() *Ladder {
 	}, b.deps.Now())
 }
 
+// ensureLadderLocked gives the backend a ladder if it has none, and reports
+// whether it made one. The caller holds b.mu.
+func (l *loop) ensureLadderLocked() bool {
+	if l.b.ladder != nil {
+		return false
+	}
+	l.b.ladder = l.newLadder()
+	return true
+}
+
+// markDead ends the backend's ladder with err as the reason, clears its phase
+// and emits the error.
+func (l *loop) markDead(err error) {
+	b := l.b
+	b.mu.Lock()
+	l.ensureLadderLocked()
+	b.ladder.MarkDead(err.Error())
+	b.mu.Unlock()
+	b.setPhase("")
+	b.emit("%v", err)
+}
+
 func (l *loop) launch() next {
 	b := l.b
 	err := b.launch()
 	switch {
 	case errors.Is(err, errCommand):
-		b.mu.Lock()
-		if b.ladder == nil {
-			b.ladder = l.newLadder()
-		}
-		b.ladder.MarkDead(err.Error())
-		b.mu.Unlock()
-		b.setPhase("")
-		b.emit("%v", err)
+		l.markDead(err)
 		l.releaseTicket()
 		<-l.ctx.Done()
 		return toExit
@@ -180,9 +188,7 @@ func (l *loop) launch() next {
 		// observed as not ready and not alive after one probe interval.
 		b.logf("start failed: %v", err)
 		b.mu.Lock()
-		if b.ladder == nil {
-			b.ladder = l.newLadder()
-		}
+		l.ensureLadderLocked()
 		b.mu.Unlock()
 		if !l.sleep(b.deps.Timing.StartProbeInterval) {
 			return toExit
@@ -191,9 +197,7 @@ func (l *loop) launch() next {
 	}
 
 	b.mu.Lock()
-	if b.ladder == nil {
-		b.ladder = l.newLadder()
-	} else {
+	if !l.ensureLadderLocked() {
 		b.ladder.Restarted(b.deps.Now())
 	}
 	port := b.port

@@ -229,10 +229,7 @@ func (s *Store) put(_ context.Context, key string, delta io.Reader, want *FileMe
 	unlock := s.lock(key)
 	defer func() {
 		if err != nil {
-			_ = os.RemoveAll(s.keyDir(key))
-			s.mu.Lock()
-			delete(s.man, key)
-			s.mu.Unlock()
+			_ = s.forget(key)
 			unlock()
 		}
 	}()
@@ -263,12 +260,6 @@ func (s *Store) put(_ context.Context, key string, delta io.Reader, want *FileMe
 		old.Complete = false // from here on the sections are being rewritten
 		if err := s.writeState(key, old); err != nil {
 			return PutResult{}, err
-		}
-	}
-	prevBlocks := map[string][]byte{}
-	if prevMan != nil {
-		for _, sm := range prevMan.Sections {
-			prevBlocks[sm.Name] = sm.Blocks
 		}
 	}
 	next := &replicaState{Model: d.Header.Model, Config: d.Header.Config, Size: d.Header.Size,
@@ -570,6 +561,12 @@ func (s *Store) Remove(key string) error {
 	}
 	unlock := s.lock(key)
 	defer unlock()
+	return s.forget(key)
+}
+
+// forget deletes key's files and its cached manifest. The caller holds the
+// key's lock.
+func (s *Store) forget(key string) error {
 	err := os.RemoveAll(s.keyDir(key))
 	s.mu.Lock()
 	delete(s.man, key)
@@ -767,10 +764,7 @@ func (s *Store) evict(maxBytes int64, except string, clean bool) (Usage, error) 
 			break
 		}
 		unlock := s.lock(r.key)
-		err := os.RemoveAll(s.keyDir(r.key))
-		s.mu.Lock()
-		delete(s.man, r.key)
-		s.mu.Unlock()
+		err := s.forget(r.key)
 		unlock()
 		if err != nil {
 			return u, err

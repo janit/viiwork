@@ -126,8 +126,7 @@ func (c *captureWriter) usageTail() []byte {
 // and one JSON decode per usage-bearing payload, not two.
 func (c *captureWriter) usage() decodedUsage {
 	if !c.usageDone {
-		completion, completionOK, prompt, promptOK := extractUsage(c.usageTail())
-		c.usageCache = decodedUsage{completion: completion, completionOK: completionOK, prompt: prompt, promptOK: promptOK}
+		c.usageCache = extractUsage(c.usageTail())
 		c.usageDone = true
 	}
 	return c.usageCache
@@ -404,30 +403,14 @@ func decodeUsage(payload []byte) decodedUsage {
 	return d
 }
 
-func promptUsageOf(payload []byte) (promptUsage, bool) {
-	d := decodeUsage(payload)
-	return d.prompt, d.promptOK
-}
-
-// promptUsageFromEvent reads one SSE event ("data: {...}\n\n").
-func promptUsageFromEvent(ev []byte) (promptUsage, bool) {
+// usageFromEvent reads the usage of one SSE event ("data: {...}\n\n"), such
+// as the usage chunk stripped for a client that did not ask for usage.
+func usageFromEvent(ev []byte) decodedUsage {
 	ev = bytes.TrimSpace(ev)
 	if !bytes.HasPrefix(ev, sseDataPrefix) {
-		return promptUsage{}, false
+		return decodedUsage{}
 	}
-	return promptUsageOf(bytes.TrimSpace(ev[len(sseDataPrefix):]))
-}
-
-// completionTokensFromEvent reads usage.completion_tokens from one SSE event
-// ("data: {...}\n\n"), such as the usage chunk stripped for a client that did
-// not ask for usage.
-func completionTokensFromEvent(ev []byte) (int64, bool) {
-	ev = bytes.TrimSpace(ev)
-	if !bytes.HasPrefix(ev, sseDataPrefix) {
-		return 0, false
-	}
-	d := decodeUsage(bytes.TrimSpace(ev[len(sseDataPrefix):]))
-	return d.completion, d.completionOK
+	return decodeUsage(bytes.TrimSpace(ev[len(sseDataPrefix):]))
 }
 
 // extractUsage finds usage in a finished response: a single JSON object, or
@@ -440,9 +423,9 @@ func completionTokensFromEvent(ev []byte) (int64, bool) {
 // Each usage-bearing payload is decoded once here for both fields together:
 // captureWriter.usage() wants both, so CompletionTokens and PromptUsage
 // share one pass.
-func extractUsage(raw []byte) (completion int64, completionOK bool, prompt promptUsage, promptOK bool) {
+func extractUsage(raw []byte) (u decodedUsage) {
 	if d := decodeUsage(bytes.TrimSpace(raw)); d.completionOK || d.promptOK {
-		return d.completion, d.completionOK, d.prompt, d.promptOK
+		return d
 	}
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		line = bytes.TrimSpace(line)
@@ -451,20 +434,13 @@ func extractUsage(raw []byte) (completion int64, completionOK bool, prompt promp
 		}
 		d := decodeUsage(bytes.TrimSpace(line[len(sseDataPrefix):]))
 		if d.completionOK {
-			completion, completionOK = d.completion, true
+			u.completion, u.completionOK = d.completion, true
 		}
 		if d.promptOK {
-			prompt, promptOK = d.prompt, true
+			u.prompt, u.promptOK = d.prompt, true
 		}
 	}
-	return
-}
-
-// extractCompletionTokens finds usage.completion_tokens in a finished
-// response. See extractUsage.
-func extractCompletionTokens(raw []byte) (int64, bool) {
-	completion, completionOK, _, _ := extractUsage(raw)
-	return completion, completionOK
+	return u
 }
 
 // PromptUsage is CompletionTokens for the prompt counts.

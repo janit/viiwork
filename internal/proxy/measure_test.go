@@ -124,15 +124,17 @@ func TestFirstTokenDetection(t *testing.T) {
 }
 
 func TestPromptUsageFromEvent(t *testing.T) {
-	u, ok := promptUsageFromEvent([]byte(usageEvent))
+	d := usageFromEvent([]byte(usageEvent))
+	u, ok := d.prompt, d.promptOK
 	if !ok || u.Prompt != 4000 || u.Cached != 1000 || !u.CachedPresent {
 		t.Fatalf("got %+v %v", u, ok)
 	}
-	u, ok = promptUsageFromEvent([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10}}\n\n"))
+	d = usageFromEvent([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10}}\n\n"))
+	u, ok = d.prompt, d.promptOK
 	if !ok || u.Prompt != 10 || u.CachedPresent {
 		t.Fatalf("no details: got %+v %v", u, ok)
 	}
-	if _, ok := promptUsageFromEvent([]byte("data: {\"choices\":[]}\n\n")); ok {
+	if usageFromEvent([]byte("data: {\"choices\":[]}\n\n")).promptOK {
 		t.Fatal("no usage must report false")
 	}
 }
@@ -208,8 +210,8 @@ func TestThinkOffRenamedReasoningIsMeasured(t *testing.T) {
 	if m.firstAt.IsZero() {
 		t.Fatal("no first token: the renamed content chunk was not seen")
 	}
-	if u, ok := promptUsageFromEvent(m.stripped); !ok || u.Prompt-u.Cached != 1708 {
-		t.Fatalf("usage = %+v %v", u, ok)
+	if d := usageFromEvent(m.stripped); !d.promptOK || d.prompt.Prompt-d.prompt.Cached != 1708 {
+		t.Fatalf("usage = %+v %v", d.prompt, d.promptOK)
 	}
 	if strings.Contains(rec.Body.String(), "usage") || !strings.Contains(rec.Body.String(), `"content":"Okay"`) {
 		t.Fatalf("client body %q", rec.Body.String())

@@ -3,14 +3,10 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/janit/viiwork/v2/internal/activity"
 	"github.com/janit/viiwork/v2/internal/httpjson"
 	"github.com/janit/viiwork/v2/internal/route"
 	"github.com/janit/viiwork/v2/meshapi"
@@ -56,14 +52,6 @@ type systemOneRequest struct {
 	// decode cost on the hot path.
 }
 
-func decodeSystemOne(body []byte) (systemOneRequest, error) {
-	var r systemOneRequest
-	if err := json.Unmarshal(body, &r); err != nil {
-		return r, err
-	}
-	return r, nil
-}
-
 func systemOneHasImage(body []byte) bool {
 	for _, m := range systemOneImageMarkers {
 		if bytes.Contains(body, m) {
@@ -105,19 +93,12 @@ func (h *Handler) resolveSystemOne(requested string) (model, alias string, err e
 func (h *Handler) handleSystemOne(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodySize)
-	body, err := readBodyPresized(r.Body, r.ContentLength)
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			httpjson.Error(w, http.StatusRequestEntityTooLarge, errTypeInvalidRequest, "request body too large")
-			return
-		}
-		httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "failed to read request")
+	body, ok := readRequestBody(w, r)
+	if !ok {
 		return
 	}
-	req, err := decodeSystemOne(body)
-	if err != nil {
+	var req systemOneRequest
+	if err := json.Unmarshal(body, &req); err != nil {
 		httpjson.Error(w, http.StatusBadRequest, errTypeInvalidRequest, "request body is not a JSON object")
 		return
 	}
@@ -139,25 +120,8 @@ func (h *Handler) handleSystemOne(w http.ResponseWriter, r *http.Request) {
 	// A forward carries the real name, resolved once on the origin.
 	model, alias := req.Model, ""
 	if !forwarded {
-		m, a, err := h.resolveSystemOne(req.Model)
-		if err != nil {
-			var re *ResolveError
-			if errors.As(err, &re) {
-				if re.RetryAfter > 0 {
-					w.Header().Set("Retry-After", strconv.Itoa(re.RetryAfter))
-				}
-				httpjson.Error(w, re.Status, re.Type, re.Message)
-				return
-			}
-			log.Printf("proxy: resolving decision model %q: %v", req.Model, err)
-			httpjson.Error(w, http.StatusInternalServerError, errTypeServer, "model resolution failed")
+		if model, alias, body, ok = resolveRequest(w, h.resolveSystemOne, "decision model", req.Model, body); !ok {
 			return
-		}
-		model, alias = m, a
-		if alias != "" {
-			// Engines and peers see the name they serve; a receiver never
-			// resolves. Only aliased questions pay for the rewrite.
-			body = rewriteModel(body, model)
 		}
 	}
 
@@ -182,12 +146,7 @@ func (h *Handler) handleSystemOne(w http.ResponseWriter, r *http.Request) {
 	if d.record {
 		// The prompt history names both the model and the alias it was asked
 		// for, as a chat turn does; the answer JSON is the output.
-		historyModel := model
-		if alias != "" {
-			historyModel = model + " (alias " + alias + ")"
-		}
-		d.rid = activity.NewRequestID()
-		h.d.Activity.StorePrompt(d.rid, historyModel, systemOnePromptText(body))
+		historyModel := h.storePrompt(d, systemOnePromptText(body))
 		defer func() {
 			recordReply(h.d.Activity, d.rid, historyModel, systemOneOutput(capture), time.Since(start), d.outTokens, d.genMS)
 		}()

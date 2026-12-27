@@ -126,17 +126,6 @@ func (h *Hits) Get(asset string) int {
 	return h.m[asset]
 }
 
-// Total is how many requests were made.
-func (h *Hits) Total() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	n := 0
-	for _, c := range h.m {
-		n += c
-	}
-	return n
-}
-
 // Serve serves assets at <url>/<version>/<asset>.
 func Serve(t testing.TB, version string, assets map[string][]byte) (string, *Hits) {
 	t.Helper()

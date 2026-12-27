@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/janit/viiwork/v2/energy"
+	"github.com/janit/viiwork/v2/internal/cost"
 	"github.com/janit/viiwork/v2/internal/gpu"
 	"github.com/janit/viiwork/v2/internal/perf"
 	"github.com/janit/viiwork/v2/internal/proxy"
@@ -21,14 +22,12 @@ func (f fakeEnergy) KWh30d() float64 { return f.month }
 
 type fakeCost struct{ available bool }
 
-func (f fakeCost) Available() bool           { return f.available }
-func (f fakeCost) EURPerHour() float64       { return 0.25 }
-func (f fakeCost) TodayEUR() float64         { return 3.5 }
-func (f fakeCost) SpotCentsKWh() float64     { return 4.1 }
-func (f fakeCost) TransferCentsKWh() float64 { return 3.2 }
-func (f fakeCost) TaxCentsKWh() float64      { return 2.8 }
-func (f fakeCost) VATPercent() float64       { return 25.5 }
-func (f fakeCost) TotalCentsKWh() float64    { return 12.7 }
+func (f fakeCost) Available() bool     { return f.available }
+func (f fakeCost) EURPerHour() float64 { return 0.25 }
+func (f fakeCost) TodayEUR() float64   { return 3.5 }
+func (f fakeCost) Breakdown() cost.CostBreakdown {
+	return cost.CostBreakdown{SpotCentsKWh: 4.1, TransferCentsKWh: 3.2, TaxCentsKWh: 2.8, VATPercent: 25.5, TotalCentsKWh: 12.7}
+}
 
 func statusFixture() StatusSources {
 	now := time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)

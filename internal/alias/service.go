@@ -257,7 +257,7 @@ func (s *Service) emitConflict(c Conflict) {
 	s.mu.Unlock()
 	if s.events != nil {
 		s.events.Emit(eventType, -1, "alias conflict %s: %s by %s at %s wins over %s by %s at %s", c.Name,
-			c.Winner.Target, c.Winner.By, formatUpdatedAt(c.Winner.TS),
-			c.Loser.Target, c.Loser.By, formatUpdatedAt(c.Loser.TS))
+			c.Winner.Target, c.Winner.By, meshapi.FormatAliasTime(c.Winner.TS),
+			c.Loser.Target, c.Loser.By, meshapi.FormatAliasTime(c.Loser.TS))
 	}
 }

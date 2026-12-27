@@ -144,16 +144,15 @@ func Run(ctx context.Context, rules *Rules, caller Caller, self, input string, o
 	for i := 0; i < len(rules.Steps); {
 		s := &rules.Steps[i]
 		if s.When != "" {
+			ok := false
 			wt, err := parseWhen(s.When)
+			if err == nil {
+				ok, err = wt.render(data)
+			}
 			if err != nil {
 				// Unparseable when: validation refuses it, so this is a
-				// hand-built Rules — skip and annotate.
-				res.Errors = append(res.Errors, fmt.Sprintf("when:%s: %v", s.Name, err))
-				i++
-				continue
-			}
-			ok, err := wt.render(data)
-			if err != nil {
+				// hand-built Rules — skip and annotate. One that renders
+				// no boolean is skipped the same way.
 				res.Errors = append(res.Errors, fmt.Sprintf("when:%s: %v", s.Name, err))
 				i++
 				continue
@@ -164,15 +163,11 @@ func Run(ctx context.Context, rules *Rules, caller Caller, self, input string, o
 			}
 		}
 		if s.Answer != "" {
-			tmpl, err := template.New("answer").Funcs(templateFuncs).Parse(s.Answer)
+			answer, err := render("answer", s.Answer, data)
 			if err != nil {
 				return Result{}, fmt.Errorf("steps: answer %q: %w", s.Name, err)
 			}
-			var sb strings.Builder
-			if err := tmpl.Execute(&sb, data); err != nil {
-				return Result{}, fmt.Errorf("steps: answer %q: %w", s.Name, err)
-			}
-			res.Answer = sb.String()
+			res.Answer = answer
 			res.AnswerFromAnswerStep = true
 			return res, nil
 		}
@@ -236,6 +231,20 @@ func WithStreamStep(step string, sink func(chunk []byte)) RunOption {
 	return func(c *runConfig) { c.streamStep, c.sink = step, sink }
 }
 
+// render parses text as the rules template called name and executes it
+// against the run's data.
+func render(name, text string, data templateData) (string, error) {
+	tmpl, err := template.New(name).Funcs(templateFuncs).Parse(text)
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	if err := tmpl.Execute(&sb, data); err != nil {
+		return "", err
+	}
+	return sb.String(), nil
+}
+
 func callStep(ctx context.Context, caller Caller, s *Step, data templateData, cfg runConfig) (StepResult, error) {
 	timeout := s.Timeout
 	if timeout <= 0 {
@@ -245,27 +254,17 @@ func callStep(ctx context.Context, caller Caller, s *Step, data templateData, cf
 	defer cancel()
 	prompt := s.Prompt
 	if !s.SystemOne && s.Prompt != "" {
-		tmpl, err := template.New("prompt").Funcs(templateFuncs).Parse(s.Prompt)
-		if err != nil {
+		var err error
+		if prompt, err = render("prompt", s.Prompt, data); err != nil {
 			return StepResult{}, fmt.Errorf("step %q: prompt: %w", s.Name, err)
 		}
-		var sb strings.Builder
-		if err := tmpl.Execute(&sb, data); err != nil {
-			return StepResult{}, fmt.Errorf("step %q: prompt: %w", s.Name, err)
-		}
-		prompt = sb.String()
 	}
 	input := data.Input
 	if s.Input != "" {
-		tmpl, err := template.New("input").Funcs(templateFuncs).Parse(s.Input)
-		if err != nil {
+		var err error
+		if input, err = render("input", s.Input, data); err != nil {
 			return StepResult{}, fmt.Errorf("step %q: input: %w", s.Name, err)
 		}
-		var sb strings.Builder
-		if err := tmpl.Execute(&sb, data); err != nil {
-			return StepResult{}, fmt.Errorf("step %q: input: %w", s.Name, err)
-		}
-		input = sb.String()
 	}
 	req := CallRequest{
 		SystemOne: s.SystemOne, Model: s.Model, Input: clipInput(input, s.MaxInputChars),
@@ -323,18 +322,9 @@ func stepIndex(rules *Rules, name string) (int, bool) {
 	return 0, false
 }
 
-func stepIndexOfTiming(rules *Rules, name string) int {
-	i, _ := stepIndex(rules, name)
-	return i
-}
-
 func isTimeout(err error) bool {
-	return errorsIs(err, context.DeadlineExceeded)
+	return errors.Is(err, context.DeadlineExceeded)
 }
-
-// errorsIs is errors.Is, kept as a one-line seam so the timeout check reads
-// as the walker's own vocabulary.
-func errorsIs(err, target error) bool { return errors.Is(err, target) }
 
 // clipInput keeps an input within max characters (runes, so a multi-byte
 // character is never split): the first quarter and the last three quarters

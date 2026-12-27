@@ -76,15 +76,15 @@ func decodePowerRequest(w http.ResponseWriter, r *http.Request) (powerRequest, b
 
 // handlePower executes a chassis action against this node's own host.
 func (h *server) handlePower(w http.ResponseWriter, r *http.Request) {
-	if h.d.PowerControl == nil || !h.d.PowerControl.Enabled() {
-		writePowerErr(w, http.StatusServiceUnavailable, "", "", fmt.Errorf("power control is not enabled on this node"))
+	if !h.powerEnabled(w) {
 		return
 	}
 	req, ok := decodePowerRequest(w, r)
 	if !ok {
 		return
 	}
-	self := h.localHostname()
+	// This node's host name: with one node per machine, the node name.
+	self := h.d.Self
 	// A host parameter is accepted so the executor and entry point take the
 	// same body, but it may only name this host: forwarding is the entry
 	// point's job, and silently ignoring a mismatch would let a request aimed
@@ -94,18 +94,33 @@ func (h *server) handlePower(w http.ResponseWriter, r *http.Request) {
 			fmt.Errorf("this endpoint only acts on %s; use /v1/mesh/power to reach another host", self))
 		return
 	}
-	out, err := h.d.PowerControl.Local(r.Context(), req.Action)
+	h.powerLocal(w, r, self, req.Action)
+}
+
+// powerEnabled answers 503 and returns false when power control is off on
+// this node.
+func (h *server) powerEnabled(w http.ResponseWriter) bool {
+	if h.d.PowerControl == nil || !h.d.PowerControl.Enabled() {
+		writePowerErr(w, http.StatusServiceUnavailable, "", "", fmt.Errorf("power control is not enabled on this node"))
+		return false
+	}
+	return true
+}
+
+// powerLocal runs action in-band on this machine and writes the reply, naming
+// the host as the caller spelled it.
+func (h *server) powerLocal(w http.ResponseWriter, r *http.Request, host, action string) {
+	out, err := h.d.PowerControl.Local(r.Context(), action)
 	if err != nil {
-		writePowerErr(w, http.StatusInternalServerError, self, req.Action, err)
+		writePowerErr(w, http.StatusInternalServerError, host, action, err)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, powerResponse{Host: self, Action: req.Action, Result: out, Via: "in-band"})
+	httpjson.Write(w, http.StatusOK, powerResponse{Host: host, Action: action, Result: out, Via: "in-band"})
 }
 
 // handleMeshPower routes a chassis action to whichever path can reach the host.
 func (h *server) handleMeshPower(w http.ResponseWriter, r *http.Request) {
-	if h.d.PowerControl == nil || !h.d.PowerControl.Enabled() {
-		writePowerErr(w, http.StatusServiceUnavailable, "", "", fmt.Errorf("power control is not enabled on this node"))
+	if !h.powerEnabled(w) {
 		return
 	}
 	req, ok := decodePowerRequest(w, r)
@@ -125,7 +140,7 @@ func (h *server) handleMeshPower(w http.ResponseWriter, r *http.Request) {
 	// The node serving this request will not act on its own machine. Reading
 	// the answer requires the machine to still be running, and so does the page
 	// that asked. Another node may switch this host off; this one may not.
-	if self := h.localHostname(); strings.EqualFold(req.Host, self) && req.Action != power.ActionStatus {
+	if self := h.d.Self; strings.EqualFold(req.Host, self) && req.Action != power.ActionStatus {
 		writePowerErr(w, http.StatusForbidden, req.Host, req.Action,
 			fmt.Errorf("%s is serving this dashboard and will not %s itself; do it from another node", self, req.Action))
 		return
@@ -136,13 +151,8 @@ func (h *server) handleMeshPower(w http.ResponseWriter, r *http.Request) {
 	// request would go looking for a peer and then out to a BMC over the
 	// network, which is absurd for the machine the process is running on, and
 	// fails outright when no credentials are configured.
-	if strings.EqualFold(req.Host, h.localHostname()) {
-		out, err := h.d.PowerControl.Local(r.Context(), req.Action)
-		if err != nil {
-			writePowerErr(w, http.StatusInternalServerError, req.Host, req.Action, err)
-			return
-		}
-		httpjson.Write(w, http.StatusOK, powerResponse{Host: req.Host, Action: req.Action, Result: out, Via: "in-band"})
+	if strings.EqualFold(req.Host, h.d.Self) {
+		h.powerLocal(w, r, req.Host, req.Action)
 		return
 	}
 
@@ -169,10 +179,6 @@ func (h *server) handleMeshPower(w http.ResponseWriter, r *http.Request) {
 	}
 	httpjson.Write(w, http.StatusOK, powerResponse{Host: req.Host, Action: req.Action, Result: out, Via: "out-of-band"})
 }
-
-// localHostname is this node's host name: with one node per machine, the node
-// name.
-func (h *server) localHostname() string { return h.d.Self }
 
 // peerAddrForHost finds an alive member living on host, and forwards to its API
 // address. Only members already in this node's member list are considered —

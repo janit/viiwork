@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -27,9 +26,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/janit/viiwork/v2/internal/config"
 	"github.com/janit/viiwork/v2/internal/meshauth"
-	"github.com/janit/viiwork/v2/internal/plistenv"
+	"github.com/janit/viiwork/v2/internal/nodecli"
 	"github.com/janit/viiwork/v2/internal/release"
 	"github.com/janit/viiwork/v2/internal/update"
 	"github.com/janit/viiwork/v2/meshapi"
@@ -60,7 +58,6 @@ flags:
 `
 
 const (
-	secretBytes = 32
 	// stageParallel caps concurrent stages: each downloads a release and may
 	// pull an engine image, so a large fleet should not all fetch at once.
 	stageParallel = 8
@@ -214,50 +211,15 @@ func Run(ctx context.Context, args []string, env Env) int {
 // newCLI resolves the node and the signer exactly as `viiwork alias` does.
 func newCLI(env Env, node, configPath, secretEnv string) (*cli, int) {
 	c := &cli{env: env}
-	port := config.Defaults().API.Port
-	envName := config.DefaultMeshSecretEnv
-	if configPath != "" {
-		data, err := env.ReadFile(configPath)
-		if err != nil {
-			fmt.Fprintf(env.Stderr, "reading %s: %v\n", configPath, err)
-			return nil, 2
-		}
-		cfg, err := config.Parse(data)
-		if err != nil {
-			fmt.Fprintf(env.Stderr, "%s: %v\n", configPath, err)
-			return nil, 2
-		}
-		port = cfg.API.Port
-		if cfg.Mesh.SecretEnv != "" {
-			envName = cfg.Mesh.SecretEnv
-		}
+	cfg, addr, code := nodecli.Config(env.Stderr, env.ReadFile, node, configPath)
+	if code != 0 {
+		return nil, code
 	}
-	c.node = node
-	if c.node == "" {
-		c.node = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	}
-	if secretEnv != "" {
-		envName = secretEnv
-	}
-	v, ok := env.LookupEnv(envName)
-	if (!ok || v == "") && env.Plist != "" {
-		if data, err := env.ReadFile(env.Plist); err == nil {
-			v, ok = plistenv.Value(data, envName)
-		}
-	}
-	if ok && v != "" {
-		secret, err := base64.StdEncoding.DecodeString(v)
-		if err != nil || len(secret) != secretBytes {
-			fmt.Fprintf(env.Stderr, "%s must be the standard base64 encoding of a %d-byte mesh secret\n", envName, secretBytes)
-			return nil, 2
-		}
-		h, err := env.Hostname()
-		if err != nil || h == "" {
-			h = "unknown"
-		}
-		if c.signer, err = meshauth.NewSigner(secret, "viiwork-cli@"+h); err != nil {
-			fmt.Fprintf(env.Stderr, "%s: %v\n", envName, err)
-			return nil, 2
+	c.node = addr
+	envName := nodecli.SecretEnv(cfg, secretEnv)
+	if v, ok := nodecli.Secret(env.LookupEnv, env.ReadFile, env.Plist, envName); ok && v != "" {
+		if c.signer, code = nodecli.Signer(env.Stderr, envName, v, env.Hostname); code != 0 {
+			return nil, code
 		}
 	}
 	return c, 0

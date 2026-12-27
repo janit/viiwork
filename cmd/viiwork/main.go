@@ -28,7 +28,6 @@ import (
 	"github.com/janit/viiwork/v2/internal/joincode"
 	"github.com/janit/viiwork/v2/internal/modelscli"
 	"github.com/janit/viiwork/v2/internal/node"
-	"github.com/janit/viiwork/v2/internal/parrot"
 	"github.com/janit/viiwork/v2/internal/release"
 	"github.com/janit/viiwork/v2/internal/remote"
 	"github.com/janit/viiwork/v2/internal/setup"
@@ -414,21 +413,14 @@ func engineSync(args []string, env runEnv) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.ResponseHeaderTimeout = time.Minute
 	h := &enginesync.Helper{
 		Paths: enginesync.DefaultPaths(), Version: version,
 		Target: release.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}, Keys: keys,
-		Client: &http.Client{Transport: tr}, Run: enginesync.Command(env.stderr),
+		Client: update.DownloadClient(), Run: enginesync.Command(env.stderr),
 		Log: func(format string, a ...any) { fmt.Fprintf(env.stderr, format+"\n", a...) },
 	}
 	// The same parrot as the node's; without one the helper uses GitHub.
-	if api, err := config.PeekParrotAPI(h.Config); err == nil {
-		pc := parrot.New(api)
-		h.Local = func(ctx context.Context, version string) (string, error) {
-			return pc.AwaitRelease(ctx, config.UpdateRepo(), version, nil, parrot.Await{})
-		}
-	}
+	h.Local = update.ParrotLocal(h.Config)
 	if err := h.Sync(ctx); err != nil {
 		fmt.Fprintf(env.stderr, "viiwork engine-sync: %v\n", err)
 		return 1
@@ -467,23 +459,20 @@ func osConfigPath() string {
 
 // launchAgentPlist is where a Mac install keeps the mesh secret, for
 // join-code; "" elsewhere.
-func launchAgentPlist() string {
-	if runtime.GOOS != "darwin" {
-		return ""
-	}
-	home, _ := os.UserHomeDir()
-	return install.MacLayout(home).Plist
-}
+func launchAgentPlist() string { return macLayout().Plist }
 
 // macManifest is a Mac install's install.json, whose llama root the node's
 // managed llama.cpp builds live under; "" elsewhere, where the engine stays
 // with the image or install it came with.
-func macManifest() string {
+func macManifest() string { return macLayout().ManifestFile }
+
+// macLayout is where a Mac install keeps its files; empty elsewhere.
+func macLayout() install.MacPaths {
 	if runtime.GOOS != "darwin" {
-		return ""
+		return install.MacPaths{}
 	}
 	home, _ := os.UserHomeDir()
-	return install.MacLayout(home).ManifestFile
+	return install.MacLayout(home)
 }
 
 // catchHUP holds SIGHUP for the node's reload loop.

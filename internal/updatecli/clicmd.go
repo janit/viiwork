@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +20,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/janit/viiwork/v2/internal/config"
-	"github.com/janit/viiwork/v2/internal/parrot"
 	"github.com/janit/viiwork/v2/internal/release"
 	"github.com/janit/viiwork/v2/internal/update"
 )
@@ -170,9 +168,7 @@ func verifyCLI(ctx context.Context, env Env, cfg, beside, version, staged, got s
 			return nil, err
 		}
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.ResponseHeaderTimeout = time.Minute
-	st := &update.Stager{Source: config.DefaultUpdateSource, Client: &http.Client{Transport: tr}, Keys: keys,
+	st := &update.Stager{Source: config.DefaultUpdateSource, Client: update.DownloadClient(), Keys: keys,
 		Target: release.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
 		Log:    func(format string, a ...any) { fmt.Fprintf(env.Stderr, format+"\n", a...) }}
 	if cfg != "" {
@@ -180,12 +176,7 @@ func verifyCLI(ctx context.Context, env Env, cfg, beside, version, staged, got s
 			st.Source = s
 		}
 		// The same parrot as the node's.
-		if api, err := config.PeekParrotAPI(cfg); err == nil {
-			pc := parrot.New(api)
-			st.Local = func(ctx context.Context, version string) (string, error) {
-				return pc.AwaitRelease(ctx, config.UpdateRepo(), version, nil, parrot.Await{})
-			}
-		}
+		st.Local = update.ParrotLocal(cfg)
 	}
 	if env.UpdateSource != "" {
 		st.Source, st.Local = env.UpdateSource, nil

@@ -292,9 +292,7 @@ func (s *server) handleMetricsStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "metrics not available", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
+	sseHeaders(w)
 
 	ch := s.d.GPUBroadcaster.Subscribe()
 	defer s.d.GPUBroadcaster.Unsubscribe(ch)
@@ -303,6 +301,19 @@ func (s *server) handleMetricsStream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	f.Flush()
 
+	s.pumpSSE(w, r, f, ch)
+}
+
+// sseHeaders sets the response headers every event stream starts with.
+func sseHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+}
+
+// pumpSSE writes each frame from ch as a data event, until the client leaves,
+// the node shuts down or ch is closed.
+func (s *server) pumpSSE(w http.ResponseWriter, r *http.Request, f http.Flusher, ch <-chan []byte) {
 	for {
 		select {
 		case <-r.Context().Done():
@@ -337,9 +348,7 @@ func (s *server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "activity log not available", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
+	sseHeaders(w)
 
 	// Subscribe before reading the backlog, never after: an event landing
 	// between the two would otherwise fall in the gap and be delivered by
@@ -357,20 +366,7 @@ func (s *server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 	}
 	f.Flush()
 
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-s.d.StreamCtx.Done():
-			return
-		case data, ok := <-ch:
-			if !ok {
-				return
-			}
-			fmt.Fprintf(w, "data: %s\n\n", data)
-			f.Flush()
-		}
-	}
+	s.pumpSSE(w, r, f, ch)
 }
 
 // handlePromptLookup serves this node's own stored prompt for a request id.

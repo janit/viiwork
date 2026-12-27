@@ -140,29 +140,9 @@ func (t *Tracker) TodayEUR() float64 {
 	return t.todayEUR
 }
 
-// CostReader interface methods (individual field accessors for cross-package use)
-func (t *Tracker) SpotCentsKWh() float64 {
+// Breakdown is the latest price per kWh, part by part.
+func (t *Tracker) Breakdown() CostBreakdown {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return t.breakdown.SpotCentsKWh
-}
-func (t *Tracker) TransferCentsKWh() float64 {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.breakdown.TransferCentsKWh
-}
-func (t *Tracker) TaxCentsKWh() float64 {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.breakdown.TaxCentsKWh
-}
-func (t *Tracker) VATPercent() float64 {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.breakdown.VATPercent
-}
-func (t *Tracker) TotalCentsKWh() float64 {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.breakdown.TotalCentsKWh
+	return t.breakdown
 }

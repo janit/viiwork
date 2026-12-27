@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/janit/viiwork/v2/internal/backendhttp"
 	"github.com/janit/viiwork/v2/internal/httpjson"
 )
 
@@ -206,7 +207,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 		s.cfg.Logf("remote %s: %s: upstream HTTP %d after %s", s.cfg.Name, r.URL.Path, resp.StatusCode, time.Since(start).Round(time.Millisecond))
 	}
 	if s.cfg.Model == s.cfg.Name {
-		relay(w, resp)
+		backendhttp.Relay(w, resp)
 		return
 	}
 	relayRenamed(w, resp, s.cfg.Name)
@@ -223,46 +224,13 @@ func rewriteModel(body []byte, model string) ([]byte, error) {
 	return json.Marshal(doc)
 }
 
-// relay writes the upstream's status, content type, Retry-After and body,
-// flushing each read so a stream stays live.
-func relay(w http.ResponseWriter, resp *http.Response) {
-	defer resp.Body.Close()
-	for _, k := range []string{"Content-Type", "Retry-After"} {
-		if v := resp.Header.Get(k); v != "" {
-			w.Header().Set(k, v)
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	fl, _ := w.(http.Flusher)
-	buf := make([]byte, 32<<10)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				return
-			}
-			if fl != nil {
-				fl.Flush()
-			}
-		}
-		if rerr != nil {
-			return
-		}
-	}
-}
-
-// relayRenamed is relay with the reply's top-level "model" set to name: in
-// a JSON body, and in each `data:` line of an event stream, which is
-// rewritten whole and flushed as it ends. Anything that does not parse as a
-// JSON object passes through unchanged.
+// relayRenamed is backendhttp.Relay with the reply's top-level "model" set to
+// name: in a JSON body, and in each `data:` line of an event stream, which
+// is rewritten whole and flushed as it ends. Anything that does not parse as
+// a JSON object passes through unchanged.
 func relayRenamed(w http.ResponseWriter, resp *http.Response, name string) {
 	defer resp.Body.Close()
-	for _, k := range []string{"Content-Type", "Retry-After"} {
-		if v := resp.Header.Get(k); v != "" {
-			w.Header().Set(k, v)
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
+	backendhttp.CopyHeaders(w, resp)
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody))
 		if err != nil && len(body) == 0 {

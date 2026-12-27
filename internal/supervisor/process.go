@@ -28,7 +28,6 @@ const outputWaitDelay = time.Second
 type Process struct {
 	cmd     *exec.Cmd
 	pid     int
-	started time.Time
 	done    chan struct{}
 	exitErr error // written once, before done is closed
 }
@@ -52,7 +51,7 @@ func StartProcess(path string, args, env []string, out io.Writer) (*Process, err
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting %s: %w", path, err)
 	}
-	p := &Process{cmd: cmd, pid: cmd.Process.Pid, started: time.Now(), done: make(chan struct{})}
+	p := &Process{cmd: cmd, pid: cmd.Process.Pid, done: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
 		// Workers that outlived their leader are orphans holding GPUs: kill
@@ -89,8 +88,6 @@ func (p *Process) Running() bool {
 		return true
 	}
 }
-
-func (p *Process) Uptime() time.Duration { return time.Since(p.started) }
 
 // Stop sends SIGTERM to the whole group and waits for the leader to exit or
 // grace to pass, then SIGKILLs the group and waits for the exit. It always

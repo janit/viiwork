@@ -60,6 +60,11 @@ func preflight(ctx context.Context, h Host, configPath string) error {
 	if out, err := h.Run(ctx, "docker", "ps", "-a", "--filter", "name=^viiwork$", "--format", "{{.Names}}"); err == nil && strings.TrimSpace(string(out)) != "" {
 		return errors.New("a container named viiwork already exists (a node set up by hand?); init leaves it alone, so remove it first if it is yours to remove")
 	}
+	return portsFree(h)
+}
+
+// portsFree refuses a host where a port a viiwork node needs is taken.
+func portsFree(h Host) error {
 	for _, pt := range []struct {
 		network string
 		port    int
@@ -69,6 +74,15 @@ func preflight(ctx context.Context, h Host, configPath string) error {
 		}
 	}
 	return nil
+}
+
+// placedNames is the name of every model the plan placed.
+func (s *state) placedNames() []string {
+	var names []string
+	for _, pl := range s.placed {
+		names = append(names, pl.Name)
+	}
+	return names
 }
 
 // privateBuild is the suffix scripts/version.sh gives a build that is not
@@ -728,11 +742,7 @@ func writeAndStart(ctx context.Context, h Host, p prompt.Prompter, s *state) err
 		return failed(ctx, p, l, err)
 	}
 	p.Say("The node is up. Waiting for every model to load (a large one takes minutes)…")
-	var names []string
-	for _, pl := range s.placed {
-		names = append(names, pl.Name)
-	}
-	if err := l.WaitModels(ctx, names, h.ReadyTimeout, h.Poll); err != nil {
+	if err := l.WaitModels(ctx, s.placedNames(), h.ReadyTimeout, h.Poll); err != nil {
 		return failed(ctx, p, l, err)
 	}
 	ready := accept.WaitReady(ctx, h.Accept, h.NodeAPI, time.Minute, h.Poll)
@@ -817,12 +827,8 @@ func finish(ctx context.Context, h Host, p prompt.Prompter, s *state, ready acce
 	reports := []accept.Report{cfgReport, ready}
 	if len(s.seeds) > 0 {
 		ip, _, _ := net.SplitHostPort(s.seeds[0])
-		var names []string
-		for _, pl := range s.placed {
-			names = append(names, pl.Name)
-		}
 		reports = append(reports, accept.WaitJoin(ctx, h.Accept, net.JoinHostPort(ip, strconv.Itoa(h.PeerAPIPort)),
-			s.name, names, 2*time.Minute, 2*time.Second))
+			s.name, s.placedNames(), 2*time.Minute, 2*time.Second))
 	}
 	p.Say("")
 	for _, r := range reports {

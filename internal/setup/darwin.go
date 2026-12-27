@@ -57,15 +57,7 @@ func preflightMac(ctx context.Context, h Host, configPath string) error {
 	if m.Loaded(ctx) {
 		return fmt.Errorf("the launch agent %s is already loaded (a node set up by hand?); init leaves it alone", install.LaunchAgent)
 	}
-	for _, pt := range []struct {
-		network string
-		port    int
-	}{{"tcp", 8086}, {"tcp", 7946}, {"udp", 7946}} {
-		if !h.PortFree(pt.network, pt.port) {
-			return fmt.Errorf("port %d/%s is in use, and a viiwork node needs it", pt.port, pt.network)
-		}
-	}
-	return nil
+	return portsFree(h)
 }
 
 func writeAndStartMac(ctx context.Context, h Host, p prompt.Prompter, s *state) error {
@@ -139,11 +131,7 @@ func writeAndStartMac(ctx context.Context, h Host, p prompt.Prompter, s *state) 
 		return failedMac(ctx, p, m, err)
 	}
 	p.Say("The node is up. Waiting for every model to load (a large one takes minutes)…")
-	var names []string
-	for _, pl := range s.placed {
-		names = append(names, pl.Name)
-	}
-	if err := m.Node.WaitModels(ctx, names, h.ReadyTimeout, h.Poll); err != nil {
+	if err := m.Node.WaitModels(ctx, s.placedNames(), h.ReadyTimeout, h.Poll); err != nil {
 		return failedMac(ctx, p, m, err)
 	}
 	ready := accept.WaitReady(ctx, h.Accept, h.NodeAPI, time.Minute, h.Poll)

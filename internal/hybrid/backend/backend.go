@@ -30,6 +30,7 @@ import (
 
 	"github.com/janit/viiwork/v2/internal/api"
 	_ "github.com/janit/viiwork/v2/internal/api/anthropic" // the Messages dialect rides along
+	"github.com/janit/viiwork/v2/internal/backendhttp"
 	"github.com/janit/viiwork/v2/internal/httpjson"
 	"github.com/janit/viiwork/v2/internal/hybrid"
 	_ "github.com/janit/viiwork/v2/internal/proxy" // the native OpenAI dialect registers itself from its package
@@ -82,10 +83,8 @@ type Server struct {
 	// availability.fail_after.
 	avail *availability
 
-	mu     sync.Mutex
-	server *http.Server
-	ln     net.Listener
-	addr   string
+	mu   sync.Mutex
+	addr string
 }
 
 // New validates the rules and builds the server. The rules are loaded with
@@ -174,7 +173,7 @@ func (s *Server) Run(ctx context.Context) error {
 		// No write timeout: a streamed judge leg is a live response.
 	}
 	s.mu.Lock()
-	s.server, s.ln, s.addr = srv, ln, ln.Addr().String()
+	s.addr = ln.Addr().String()
 	s.mu.Unlock()
 
 	if s.avail != nil {
@@ -205,14 +204,11 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.handleHealth)
-	mux.HandleFunc("POST "+meshapi.PathChatCompletions, s.handleChat)
-	// Every other registered dialect path (the Messages API) goes through
-	// the same decode-and-translate path the node's route table uses.
+	// Every registered dialect path (the native one and the Messages API)
+	// goes through the same decode-and-translate path the node's route table
+	// uses.
 	for _, path := range knownDialectPaths {
-		if path == meshapi.PathChatCompletions {
-			continue // the native handler above
-		}
-		mux.HandleFunc("POST "+path, s.handleDialect(path))
+		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) { s.serveInference(w, r, path) })
 	}
 	return mux
 }
@@ -224,14 +220,6 @@ var knownDialectPaths = []string{meshapi.PathChatCompletions, "/v1/messages"}
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	httpjson.Write(w, http.StatusOK, map[string]any{"status": "ok", "model": s.cfg.Name})
-}
-
-func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	s.serveInference(w, r, meshapi.PathChatCompletions)
-}
-
-func (s *Server) handleDialect(path string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) { s.serveInference(w, r, path) }
 }
 
 // serveInference is the whole request path: decode through the dialect
@@ -280,8 +268,7 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 
 	// The input is the request's last user content; first is the one that
 	// opened the conversation, for a step whose input reads .First.
-	input := lastUserContent(req.Body)
-	first := firstUserContent(req.Body)
+	first, input := api.UserTexts(req.Body)
 	stream := wantsStream(req.Body)
 	conv := hybrid.ConversationKey(r.Header, req.Body)
 
@@ -351,8 +338,10 @@ func (s *Server) serveInference(w http.ResponseWriter, r *http.Request, path str
 		// The closing chunk is the answer step's text. When the walk ended
 		// on a call step the answer IS the streamed leg's text, already
 		// sent chunk by chunk — sending it again would double the reply.
+		// It goes as one whole delta (gate and answer steps flush as one
+		// chunk, the plan's rule).
 		if res.AnswerFromAnswerStep && res.Answer != "" {
-			sseContent(w, fl, res.Answer)
+			sink([]byte(res.Answer))
 		}
 		sseDone(w, fl)
 		return
@@ -410,7 +399,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, step *hybrid.St
 		if refused(resp.StatusCode) {
 			s.logf("conv %s: %s (%s) refused %d, answering the client with it", convID(conv), step.Name, step.Model, resp.StatusCode)
 		}
-		relay(w, resp)
+		backendhttp.Relay(w, resp)
 		return
 	}
 }
@@ -466,34 +455,6 @@ func retryDelay(retryAfter string) time.Duration {
 		d = time.Duration(n) * time.Second
 	}
 	return min(max(d, time.Second), 5*time.Second)
-}
-
-// relay writes a forwarded response to the client: status, content type,
-// Retry-After and body, flushed per read so a stream stays live.
-func relay(w http.ResponseWriter, resp *http.Response) {
-	defer resp.Body.Close()
-	for _, k := range []string{"Content-Type", "Retry-After"} {
-		if v := resp.Header.Get(k); v != "" {
-			w.Header().Set(k, v)
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	fl, _ := w.(http.Flusher)
-	buf := make([]byte, 32<<10)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				return // the client is gone; the deferred close ends the leg
-			}
-			if fl != nil {
-				fl.Flush()
-			}
-		}
-		if rerr != nil {
-			return
-		}
-	}
 }
 
 // refuseFailed answers 500 when the step's model has been unavailable for
@@ -573,72 +534,6 @@ func (s *Server) gateSummary(res hybrid.Result) string {
 	return strings.Join(parts, " ")
 }
 
-// lastUserContent is the text of the request's last user message: the
-// program's {{ .Input }}. Content is a string or an array of parts (OpenAI's
-// multimodal shape, and what the Messages dialect's translation produces);
-// the text parts are joined and every other part is ignored.
-// firstUserContent is the text of the request's first user message.
-func firstUserContent(body []byte) string {
-	var doc struct {
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
-	}
-	if json.Unmarshal(body, &doc) != nil {
-		return ""
-	}
-	for _, m := range doc.Messages {
-		if m.Role == "user" {
-			return contentText(m.Content)
-		}
-	}
-	return ""
-}
-
-func lastUserContent(body []byte) string {
-	var doc struct {
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
-	}
-	if json.Unmarshal(body, &doc) != nil {
-		return ""
-	}
-	for i := len(doc.Messages) - 1; i >= 0; i-- {
-		if doc.Messages[i].Role == "user" {
-			return contentText(doc.Messages[i].Content)
-		}
-	}
-	return ""
-}
-
-func contentText(raw json.RawMessage) string {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return ""
-	}
-	var sb strings.Builder
-	for _, p := range parts {
-		if p.Type != "text" || p.Text == "" {
-			continue
-		}
-		if sb.Len() > 0 {
-			sb.WriteByte('\n')
-		}
-		sb.WriteString(p.Text)
-	}
-	return sb.String()
-}
-
 // wantsStream reports whether the request asked for a streamed reply.
 func wantsStream(body []byte) bool {
 	var doc struct {
@@ -679,12 +574,6 @@ func sseSink(w http.ResponseWriter, fl http.Flusher) func(chunk []byte) {
 	}
 }
 
-// sseContent writes one whole chunk as a delta (the answer step's text:
-// gate and answer steps flush as one chunk, the plan's rule).
-func sseContent(w http.ResponseWriter, fl http.Flusher, text string) {
-	sseSink(w, fl)([]byte(text))
-}
-
 func sseDone(w http.ResponseWriter, fl http.Flusher) {
 	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	if fl != nil {
@@ -698,13 +587,13 @@ func sseDone(w http.ResponseWriter, fl http.Flusher) {
 // other failure is a 502.
 func (s *Server) writeRunError(w http.ResponseWriter, err error) {
 	var se *hybrid.StatusError
-	if errors.As(err, &se) && (se.Status == http.StatusTooManyRequests || se.Status == http.StatusServiceUnavailable) {
+	if errors.As(err, &se) && refused(se.Status) {
 		w.Header().Set("Retry-After", "5")
+		typ := meshapi.ErrTypeUnavailable
 		if se.Status == http.StatusTooManyRequests {
-			httpjson.Error(w, se.Status, meshapi.ErrTypeRateLimit, err.Error())
-		} else {
-			httpjson.Error(w, se.Status, meshapi.ErrTypeUnavailable, err.Error())
+			typ = meshapi.ErrTypeRateLimit
 		}
+		httpjson.Error(w, se.Status, typ, err.Error())
 		return
 	}
 	httpjson.Error(w, http.StatusBadGateway, errTypeServer, err.Error())

@@ -270,31 +270,22 @@ func callTool(id json.RawMessage, params toolCallParams) *rpcResponse {
 	case "query":
 		return toolQuery(id, params.Arguments)
 	case "models":
-		return toolModels(id)
+		return toolGet(id, meshapi.PathModels)
 	case "status":
-		return toolStatus(id)
+		return toolGet(id, meshapi.PathCluster)
 	default:
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "unknown tool: " + params.Name}},
-			IsError: true,
-		})
+		return toolError(id, "unknown tool: "+params.Name)
 	}
 }
 
 func toolQuery(id json.RawMessage, rawArgs json.RawMessage) *rpcResponse {
 	var args queryArgs
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "invalid arguments: " + err.Error()}},
-			IsError: true,
-		})
+		return toolError(id, "invalid arguments: "+err.Error())
 	}
 
 	if args.Prompt == "" {
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "prompt is required"}},
-			IsError: true,
-		})
+		return toolError(id, "prompt is required")
 	}
 
 	// Resolve model if not specified
@@ -303,10 +294,7 @@ func toolQuery(id json.RawMessage, rawArgs json.RawMessage) *rpcResponse {
 		var err error
 		model, err = firstModel()
 		if err != nil {
-			return success(id, toolResult{
-				Content: []textContent{{Type: "text", Text: "could not resolve model: " + err.Error()}},
-				IsError: true,
-			})
+			return toolError(id, "could not resolve model: "+err.Error())
 		}
 	}
 
@@ -331,79 +319,49 @@ func toolQuery(id json.RawMessage, rawArgs json.RawMessage) *rpcResponse {
 
 	body, err := json.Marshal(chatReq)
 	if err != nil {
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "marshal error: " + err.Error()}},
-			IsError: true,
-		})
+		return toolError(id, "marshal error: "+err.Error())
 	}
 
 	log.Printf("query: model=%s tokens=%d prompt_len=%d", model, maxTokens, len(args.Prompt))
 
 	resp, err := httpPost(viiworkURL+meshapi.PathChatCompletions, body)
 	if err != nil {
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "request failed: " + err.Error()}},
-			IsError: true,
-		})
+		return toolError(id, "request failed: "+err.Error())
 	}
 
 	var chatResp chatResponse
 	if err := json.Unmarshal(resp, &chatResp); err != nil {
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "invalid response: " + err.Error()}},
-			IsError: true,
-		})
+		return toolError(id, "invalid response: "+err.Error())
 	}
 
 	if len(chatResp.Choices) == 0 {
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "no response from model"}},
-			IsError: true,
-		})
+		return toolError(id, "no response from model")
 	}
 
 	text := chatResp.Choices[0].Message.Content
 	footer := fmt.Sprintf("\n\n---\nmodel: %s | tokens: %d prompt + %d completion",
 		chatResp.Model, chatResp.Usage.PromptTokens, chatResp.Usage.CompletionTokens)
 
-	return success(id, toolResult{
-		Content: []textContent{{Type: "text", Text: text + footer}},
-	})
+	return toolText(id, text+footer)
 }
 
-func toolModels(id json.RawMessage) *rpcResponse {
-	resp, err := httpGet(viiworkURL + meshapi.PathModels)
+// toolGet answers with a node endpoint's JSON, indented.
+func toolGet(id json.RawMessage, path string) *rpcResponse {
+	resp, err := httpGet(viiworkURL + path)
 	if err != nil {
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "request failed: " + err.Error()}},
-			IsError: true,
-		})
+		return toolError(id, "request failed: "+err.Error())
 	}
-
-	// Pretty-print
 	var buf bytes.Buffer
 	json.Indent(&buf, resp, "", "  ")
-
-	return success(id, toolResult{
-		Content: []textContent{{Type: "text", Text: buf.String()}},
-	})
+	return toolText(id, buf.String())
 }
 
-func toolStatus(id json.RawMessage) *rpcResponse {
-	resp, err := httpGet(viiworkURL + meshapi.PathCluster)
-	if err != nil {
-		return success(id, toolResult{
-			Content: []textContent{{Type: "text", Text: "request failed: " + err.Error()}},
-			IsError: true,
-		})
-	}
+func toolText(id json.RawMessage, text string) *rpcResponse {
+	return success(id, toolResult{Content: []textContent{{Type: "text", Text: text}}})
+}
 
-	var buf bytes.Buffer
-	json.Indent(&buf, resp, "", "  ")
-
-	return success(id, toolResult{
-		Content: []textContent{{Type: "text", Text: buf.String()}},
-	})
+func toolError(id json.RawMessage, text string) *rpcResponse {
+	return success(id, toolResult{Content: []textContent{{Type: "text", Text: text}}, IsError: true})
 }
 
 // HTTP helpers
@@ -411,23 +369,16 @@ func toolStatus(id json.RawMessage) *rpcResponse {
 var httpClient = &http.Client{Timeout: 60 * time.Minute}
 
 func httpGet(url string) ([]byte, error) {
-	resp, err := httpClient.Get(url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))
-	}
-	return body, nil
+	return readBody(httpClient.Get(url))
 }
 
 func httpPost(url string, data []byte) ([]byte, error) {
-	resp, err := httpClient.Post(url, "application/json", bytes.NewReader(data))
+	return readBody(httpClient.Post(url, "application/json", bytes.NewReader(data)))
+}
+
+// readBody is a reply's body, or an error for a failed request or any
+// status but 200.
+func readBody(resp *http.Response, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}

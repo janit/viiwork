@@ -117,8 +117,8 @@ func TestToolsCallTheDocumentedPaths(t *testing.T) {
 	viiworkURL = srv.URL
 	defer func() { viiworkURL = old }()
 
-	toolModels(json.RawMessage(`1`))
-	toolStatus(json.RawMessage(`1`))
+	toolGet(json.RawMessage(`1`), meshapi.PathModels)
+	toolGet(json.RawMessage(`1`), meshapi.PathCluster)
 	toolQuery(json.RawMessage(`1`), json.RawMessage(`{"prompt":"hello","model":"m"}`))
 
 	got := strings.Join(seen, " ")
@@ -135,8 +135,8 @@ func TestToolsReportAnUnreachableNodeAsAnError(t *testing.T) {
 	defer func() { viiworkURL = old }()
 
 	for name, call := range map[string]func() *rpcResponse{
-		"models": func() *rpcResponse { return toolModels(json.RawMessage(`1`)) },
-		"status": func() *rpcResponse { return toolStatus(json.RawMessage(`1`)) },
+		"models": func() *rpcResponse { return toolGet(json.RawMessage(`1`), meshapi.PathModels) },
+		"status": func() *rpcResponse { return toolGet(json.RawMessage(`1`), meshapi.PathCluster) },
 		"query": func() *rpcResponse {
 			return toolQuery(json.RawMessage(`1`), json.RawMessage(`{"prompt":"x","model":"m"}`))
 		},

@@ -113,10 +113,10 @@ func TestCapacityPublishesScoreOnlyWhenEnabled(t *testing.T) {
 }
 
 func TestCompletionTokensFromStrippedEvent(t *testing.T) {
-	if n, ok := completionTokensFromEvent([]byte(usageEvent)); !ok || n != 9 {
-		t.Fatalf("got %d %v; tokens_total must still count a request whose usage chunk was stripped", n, ok)
+	if u := usageFromEvent([]byte(usageEvent)); !u.completionOK || u.completion != 9 {
+		t.Fatalf("got %d %v; tokens_total must still count a request whose usage chunk was stripped", u.completion, u.completionOK)
 	}
-	if _, ok := completionTokensFromEvent(nil); ok {
+	if usageFromEvent(nil).completionOK {
 		t.Fatal("no event, no tokens")
 	}
 }

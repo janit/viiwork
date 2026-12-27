@@ -291,8 +291,7 @@ func (m *Mesh) noteFeeder(name string, err error) {
 func (m *Mesh) noteJoinFailure(addr string, err error) {
 	// memberlist's multierror spans lines; keep one join failure on one line.
 	err = fmt.Errorf("%s", strings.Join(strings.Fields(err.Error()), " "))
-	switch classifyJoinError(err) {
-	case joinMismatch:
+	if classifyJoinError(err) == joinMismatch {
 		m.logMu.Lock()
 		first := !m.mismatchLog[addr]
 		m.mismatchLog[addr] = true
@@ -300,13 +299,9 @@ func (m *Mesh) noteJoinFailure(addr string, err error) {
 		if first {
 			m.filter.logf("mesh mode mismatch with %s: it accepted the connection and closed it without answering; the two nodes differ in mesh.open or the mesh secret, or it is not a viiwork v2 mesh", addr)
 		}
-		if m.o.Debug {
-			m.filter.logf("[DEBUG] join %s: %v", addr, err)
-		}
-	default:
-		if m.o.Debug {
-			m.filter.logf("[DEBUG] join %s: %v", addr, err)
-		}
+	}
+	if m.o.Debug {
+		m.filter.logf("[DEBUG] join %s: %v", addr, err)
 	}
 }
 

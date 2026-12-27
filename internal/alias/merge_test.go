@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/janit/viiwork/v2/internal/durable"
 	"github.com/janit/viiwork/v2/meshapi"
 )
 
@@ -32,7 +33,7 @@ func mergeStore(t *testing.T, entries map[string]meshapi.AliasEntry) (*Store, *i
 			return errors.New("disk full")
 		}
 		*writes++
-		return writeFileDurable(dir, name, data)
+		return durable.WriteFile(dir, name, data)
 	}
 	s, err := openWith(t.TempDir(), "gb1", newClock().now, writer)
 	if err != nil {

@@ -17,14 +17,6 @@ func TestCanonicalRequestVector(t *testing.T) {
 	}
 }
 
-func TestCanonicalResponseVector(t *testing.T) {
-	got := canonicalResponse("/v1/cluster", "1756800000", "AAAAAAAAAAAAAAAAAAAAAA", "gb2-c3d4", "abc123")
-	want := "v1\nresp\n/v1/cluster\n1756800000\nAAAAAAAAAAAAAAAAAAAAAA\ngb2-c3d4\nabc123"
-	if got != want {
-		t.Fatalf("canonical response:\n got %q\nwant %q", got, want)
-	}
-}
-
 func TestSignVerifyRoundTrip(t *testing.T) {
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	caller, err := NewSigner(secret, "gb1-a1b2")
@@ -51,14 +43,6 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 	}
 	if gotNode != "gb1-a1b2" {
 		t.Errorf("caller = %q, want gb1-a1b2", gotNode)
-	}
-
-	body := []byte(`{"node_id":"gb2-c3d4"}`)
-	h := http.Header{}
-	responder.SignResponse(h, "/v1/cluster", gotNonce, body)
-
-	if err := caller.VerifyResponse(h, "/v1/cluster", nonce, body); err != nil {
-		t.Fatalf("VerifyResponse: %v", err)
 	}
 }
 

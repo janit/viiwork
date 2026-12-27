@@ -1,6 +1,10 @@
 package cost
 
-import "time"
+import (
+	"time"
+
+	"github.com/janit/viiwork/v2/internal/config"
+)
 
 type CostBreakdown struct {
 	SpotCentsKWh     float64 `json:"spot_cents_kwh"`
@@ -11,28 +15,13 @@ type CostBreakdown struct {
 	CostEURPerHour   float64 `json:"cost_eur_per_hour"`
 }
 
-// CostConfig is defined in the cost package to avoid import cycles with internal/config.
-// The config package has its own CostConfig with yaml tags; mapping happens in main.go.
-type CostConfig struct {
-	Transfer               TransferConfig
-	ElectricityTaxCentsKWh float64
-	VATPercent             float64
-	Timezone               string
-}
-
-type TransferConfig struct {
-	Winter WinterTransferConfig
-	Summer SummerTransferConfig
-}
-
-type WinterTransferConfig struct {
-	PeakCentsKWh    float64
-	OffpeakCentsKWh float64
-}
-
-type SummerTransferConfig struct {
-	FlatCentsKWh float64
-}
+// The tariff settings are the config's own cost section.
+type (
+	CostConfig           = config.CostConfig
+	TransferConfig       = config.TransferConfig
+	WinterTransferConfig = config.WinterTransferConfig
+	SummerTransferConfig = config.SummerTransferConfig
+)
 
 func isWinter(month time.Month) bool {
 	return month >= time.November || month <= time.March

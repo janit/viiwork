@@ -23,11 +23,7 @@ type CostReader interface {
 	Available() bool
 	EURPerHour() float64
 	TodayEUR() float64
-	SpotCentsKWh() float64
-	TransferCentsKWh() float64
-	TaxCentsKWh() float64
-	VATPercent() float64
-	TotalCentsKWh() float64
+	Breakdown() cost.CostBreakdown
 }
 
 // EnergyReader is the energy store's rolling totals.
@@ -160,16 +156,17 @@ func BuildStatus(s StatusSources) meshapi.NodeStatus {
 		st.EnergyKWh24h, st.EnergyKWh30d = s.Energy.KWh24h(), s.Energy.KWh30d()
 	}
 	if s.Cost != nil && s.Cost.Available() {
+		bd := s.Cost.Breakdown()
 		st.Cost = meshapi.CostInfo{
 			Available:  true,
 			EURPerHour: s.Cost.EURPerHour(),
 			TodayEUR:   s.Cost.TodayEUR(),
 			Breakdown: &meshapi.CostBreakdown{
-				SpotCentsKWh:     s.Cost.SpotCentsKWh(),
-				TransferCentsKWh: s.Cost.TransferCentsKWh(),
-				TaxCentsKWh:      s.Cost.TaxCentsKWh(),
-				VATPercent:       s.Cost.VATPercent(),
-				TotalCentsKWh:    s.Cost.TotalCentsKWh(),
+				SpotCentsKWh:     bd.SpotCentsKWh,
+				TransferCentsKWh: bd.TransferCentsKWh,
+				TaxCentsKWh:      bd.TaxCentsKWh,
+				VATPercent:       bd.VATPercent,
+				TotalCentsKWh:    bd.TotalCentsKWh,
 			},
 		}
 	}

@@ -565,18 +565,6 @@ func TestNotAManagedInstall(t *testing.T) {
 	}
 }
 
-func (d *docker) count(prefix string) int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	n := 0
-	for _, c := range d.calls {
-		if strings.HasPrefix(c, prefix) {
-			n++
-		}
-	}
-	return n
-}
-
 // request writes the node's image request for version.
 func (e *env) request(version string, n int) {
 	id := fmt.Sprintf("%032x", n)
