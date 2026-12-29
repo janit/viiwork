@@ -267,3 +267,32 @@ func TestVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorMmapFlagsFollowTheBinary(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flag  string
+		facts helpFacts
+		want  []string
+	}{
+		{"current mmap", "--mmap", pinnedBuild, []string{"--load-mode", "mmap"}},
+		{"current no mmap", "--no-mmap", pinnedBuild, []string{"--load-mode", "none"}},
+		{"build reading both", "--mmap", helpFacts{levelLogs: true, loadMode: true, noMmap: true}, []string{"--mmap"}},
+		{"legacy build", "--no-mmap", helpFacts{}, []string{"--no-mmap"}},
+		{"unknown build", "--mmap", unknownBuild, []string{"--mmap"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTest()
+			e.help = func(string) helpFacts { return tc.facts }
+			s := spec()
+			s.Args = []string{tc.flag}
+			cmd, err := e.Command(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := len(cmd.Args) - len(tc.want); n < 0 || !slices.Equal(cmd.Args[n:], tc.want) {
+				t.Errorf("args end %v, want %v", cmd.Args, tc.want)
+			}
+		})
+	}
+}

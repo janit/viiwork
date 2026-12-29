@@ -44,7 +44,7 @@
 
 # CUDA 13 is FreeToken's floor (driver r580+). Pinning the tag is how you pin
 # the toolkit the kernels are compiled against.
-ARG CUDA_TAG=13.3.1-devel-ubuntu24.04
+ARG CUDA_TAG=13.4.3-devel-ubuntu24.04
 # Where the engine comes from: pypi for a tagged release, nightly for upstream's
 # latest build of main. See the install step below.
 ARG FREETOKEN_CHANNEL=pypi

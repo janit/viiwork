@@ -186,7 +186,19 @@ func (e *Engine) Command(s engine.Spec) (engine.Command, error) {
 		args = append(args, "--mmproj", o.Mmproj)
 	}
 
-	args = append(args, s.Args...)
+	for _, a := range s.Args {
+		if facts.loadMode && !facts.noMmap {
+			switch a {
+			case "--mmap":
+				args = append(args, "--load-mode", "mmap")
+				continue
+			case "--no-mmap":
+				args = append(args, "--load-mode", "none")
+				continue
+			}
+		}
+		args = append(args, a)
+	}
 	return engine.Command{
 		Path: o.Binary,
 		Args: args,
@@ -229,17 +241,18 @@ func autoThreads(nproc, backends int) int {
 	return max(t, 1)
 }
 
-// helpFacts is what a llama-server's --help says about the logging spellings
-// this engine has to choose between (see the llamacpp engine for the story).
-type helpFacts struct{ levelLogs, loadMode bool }
+// helpFacts is what a llama-server's --help says about the logging and
+// model-loading spellings this engine has to choose between.
+type helpFacts struct{ levelLogs, loadMode, noMmap bool }
 
-// pinnedBuild is the build viiwork verified the decision endpoint against
-// (llama.cpp b12973, clef-flash on sloth, 2026-12-08).
+// pinnedBuild is the capability baseline used when tests do not probe a
+// binary: current llama.cpp supports level logging and --load-mode.
 var pinnedBuild = helpFacts{levelLogs: true, loadMode: true}
 
-// unknownBuild assumes the new spellings, as in the llamacpp engine: a
-// missing or unrunnable binary says nothing about the build.
-var unknownBuild = helpFacts{loadMode: true}
+// unknownBuild assumes the new node-generated spellings, but leaves an
+// operator's old mmap flags alone: a missing or unrunnable binary says
+// nothing about which spelling that binary reads.
+var unknownBuild = helpFacts{loadMode: true, noMmap: true}
 
 // helpRetry is how long a failed probe stands before the binary is asked
 // again.
@@ -266,7 +279,7 @@ func cachedHelp(binary string) helpFacts {
 		return unknownBuild
 	}
 	out := helpOutput(binary)
-	f := helpFacts{levelLogs: levelList(out), loadMode: strings.Contains(out, "--load-mode")}
+	f := helpFacts{levelLogs: levelList(out), loadMode: strings.Contains(out, "--load-mode"), noMmap: strings.Contains(out, "--no-mmap")}
 	if !f.loadMode && !f.levelLogs {
 		// Not a llama-server --help: missing, unrunnable, or timed out.
 		helpFailed.Store(binary, time.Now())

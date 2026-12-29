@@ -541,3 +541,30 @@ func TestFailedHelpIsNotRetriedAtOnce(t *testing.T) {
 		t.Errorf("a failing --help ran %d times for two calls in a row", n)
 	}
 }
+
+func TestOperatorMmapFollowsTheBinary(t *testing.T) {
+	m := parseModel(t, `  - name: m
+    engine: llamacpp
+    path: /models/m.gguf
+    gpus: [0]
+    context: 4096
+    parallel: 1
+    args: ["--mmap", "--mlock"]
+`)
+	for _, tc := range []struct {
+		name  string
+		facts helpFacts
+		want  []string
+	}{
+		{"current build", helpFacts{levelLogs: true, loadMode: true}, []string{"--load-mode", "mmap", "--mlock"}},
+		{"build reading both", helpFacts{levelLogs: true, loadMode: true, noMmap: true}, []string{"--mmap", "--mlock"}},
+		{"old build", helpFacts{noMmap: true}, []string{"--mmap", "--mlock"}},
+	} {
+		e := testEngine(16, 247*gib, 9*gib, nil)
+		e.help = func(string) helpFacts { return tc.facts }
+		args := command(t, e, m, 0).Args
+		if n := len(args) - len(tc.want); n < 0 || !slices.Equal(args[n:], tc.want) {
+			t.Errorf("%s: args end %v, want %v", tc.name, args, tc.want)
+		}
+	}
+}

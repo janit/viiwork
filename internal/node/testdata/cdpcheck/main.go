@@ -7,12 +7,12 @@
 // program in that namespace too, so nothing is published on the host:
 //
 //	docker run -d --name viiwork-webfixture -v "$PWD":/src -w /src -e WEBFIXTURE_FOR=10m \
-//	    golang:1.27.0 go test -tags webfixture -run TestWebFixture -timeout 20m ./internal/node/
+//	    golang:1.27.4 go test -tags webfixture -run TestWebFixture -timeout 20m ./internal/node/
 //	docker run -d --name viiwork-chrome --network container:viiwork-webfixture \
 //	    zenika/alpine-chrome:latest --no-sandbox --disable-gpu \
 //	    --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 about:blank
 //	docker run --rm --network container:viiwork-webfixture \
-//	    -v "$PWD/internal/node/testdata/cdpcheck":/check -w /check golang:1.27.0 go run .
+//	    -v "$PWD/internal/node/testdata/cdpcheck":/check -w /check golang:1.27.4 go run .
 //
 // PROBE=1 instead loads a page that throws, to show errors are being caught.
 package main

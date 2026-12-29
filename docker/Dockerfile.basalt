@@ -25,19 +25,21 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
 
 FROM nvidia/cuda:${CUDA_TAG}-devel-ubuntu24.04 AS basalt-build
-ARG BASALT_VERSION=v0.11.0
-ARG BASALT_COMMIT=14a54d72362ff3c92d15acc19fd3054cf20bc3b6
+ARG BASALT_VERSION=v0.12.0
+ARG BASALT_COMMIT=09a63c28966a905ba28752d74fd99a7ce970c961
 ARG BASALT_MODELS="qwen4exp;mistral5"
 ARG JOBS=16
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates cmake git python3 \
+    && apt-get install -y --no-install-recommends ca-certificates cmake git ninja-build python3 \
     && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch ${BASALT_VERSION} https://github.com/jesdga95/basalt /opt/basalt \
     && test "$(git -C /opt/basalt rev-parse HEAD)" = "${BASALT_COMMIT}"
 WORKDIR /opt/basalt
-RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS="${BASALT_MODELS}" \
+RUN chmod -R a+rX,go-w serve tools data docs pyproject.toml uv.lock LICENSE THIRD_PARTY_LICENSES \
+    && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS="${BASALT_MODELS}" \
     && UV_PYTHON=/usr/bin/python3 UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never \
        cmake --build build -j${JOBS} \
+    && rm -rf docs/img docs/community docs/assets \
     && test -x bin/basalt
 
 FROM nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
@@ -51,9 +53,13 @@ COPY --from=basalt-build /opt/basalt/bin /opt/basalt/bin
 COPY --from=basalt-build /opt/basalt/serve /opt/basalt/serve
 COPY --from=basalt-build /opt/basalt/tools /opt/basalt/tools
 COPY --from=basalt-build /opt/basalt/data /opt/basalt/data
+COPY --from=basalt-build /opt/basalt/docs /opt/basalt/docs
 COPY --from=basalt-build /opt/basalt/pyproject.toml /opt/basalt/uv.lock /opt/basalt/LICENSE /opt/basalt/THIRD_PARTY_LICENSES /opt/basalt/
 COPY --from=go-build /viiwork /usr/local/bin/
-ENV PYTHONUNBUFFERED=1 PATH=/opt/basalt/bin:$PATH
+RUN python3 -m compileall -q -j 0 --invalidation-mode unchecked-hash \
+        /opt/basalt/serve /opt/basalt/tools /opt/basalt/.venv/lib \
+    && .venv/bin/python -c "import serve.doctor"
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH=/opt/basalt/bin:$PATH
 
 WORKDIR /
 EXPOSE 8086/tcp 7946/tcp 7946/udp

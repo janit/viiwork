@@ -16,13 +16,28 @@ check() {
 	fi
 }
 check "Dockerfile.rocm LLAMA_CPP_VERSION" "$(sed -n 's/^ARG LLAMA_CPP_VERSION=//p' docker/Dockerfile.rocm)" "$LLAMA_CPP_VERSION"
+check "Dockerfile.colibri COLIBRI_VERSION" "$(sed -n 's/^ARG COLIBRI_VERSION=//p' docker/Dockerfile.colibri)" "$COLIBRI_VERSION"
+check "Dockerfile.colibri COLIBRI_COMMIT" "$(sed -n 's/^ARG COLIBRI_COMMIT=//p' docker/Dockerfile.colibri)" "$COLIBRI_COMMIT"
+check "Dockerfile.colibri-cuda COLIBRI_VERSION" "$(sed -n 's/^ARG COLIBRI_VERSION=//p' docker/Dockerfile.colibri-cuda)" "$COLIBRI_VERSION"
+check "Dockerfile.colibri-cuda COLIBRI_COMMIT" "$(sed -n 's/^ARG COLIBRI_COMMIT=//p' docker/Dockerfile.colibri-cuda)" "$COLIBRI_COMMIT"
+check "Dockerfile.basalt BASALT_VERSION" "$(sed -n 's/^ARG BASALT_VERSION=//p' docker/Dockerfile.basalt)" "$BASALT_VERSION"
+check "Dockerfile.basalt BASALT_COMMIT" "$(sed -n 's/^ARG BASALT_COMMIT=//p' docker/Dockerfile.basalt)" "$BASALT_COMMIT"
 check "Dockerfile.vllm VLLM_VERSION" "$(sed -n 's/^ARG VLLM_VERSION=//p' docker/Dockerfile.vllm)" "$VLLM_VERSION"
+check "Dockerfile.freetoken FREETOKEN_VERSION" "$(sed -n 's/^ARG FREETOKEN_VERSION=//p' docker/Dockerfile.freetoken)" "$FREETOKEN_VERSION"
+check "compose.freetoken FREETOKEN_VERSION" "$(sed -n 's/^        FREETOKEN_VERSION: "\(.*\)"$/\1/p' docker/compose.freetoken.yaml)" "$FREETOKEN_VERSION"
+check "Dockerfile.freetoken CUDA_TAG" "$(sed -n 's/^ARG CUDA_TAG=//p' docker/Dockerfile.freetoken)" "${CUDA_VERSION}-devel-ubuntu24.04"
+check "compose.freetoken CUDA_TAG" "$(sed -n 's/^        CUDA_TAG: //p' docker/compose.freetoken.yaml)" "${CUDA_VERSION}-devel-ubuntu24.04"
+check "Dockerfile.colibri-cuda CUDA_TAG" "$(sed -n 's/^ARG CUDA_TAG=//p' docker/Dockerfile.colibri-cuda)" "${CUDA_VERSION}-devel-ubuntu24.04"
+check "Dockerfile.colibri-cuda CUDA_RUNTIME_TAG" "$(sed -n 's/^ARG CUDA_RUNTIME_TAG=//p' docker/Dockerfile.colibri-cuda)" "${CUDA_VERSION}-runtime-ubuntu24.04"
+check "Dockerfile.basalt CUDA_TAG" "$(sed -n 's/^ARG CUDA_TAG=//p' docker/Dockerfile.basalt)" "$CUDA_VERSION"
+check "Dockerfile.fusion Python base" "$(sed -n 's/^FROM python:\(.*\)-slim$/\1/p' docker/Dockerfile.fusion)" "$FUSION_PYTHON_VERSION"
 check "Dockerfile.strata STRATA_VERSION" "$(sed -n 's/^ARG STRATA_VERSION=//p' docker/Dockerfile.strata)" "$STRATA_VERSION"
 check "Dockerfile.strata STRATA_COMMIT" "$(sed -n 's/^ARG STRATA_COMMIT=//p' docker/Dockerfile.strata)" "$STRATA_COMMIT"
 check "Dockerfile.strata STRATA_KVX_COMMIT" "$(sed -n 's/^ARG STRATA_KVX_COMMIT=//p' docker/Dockerfile.strata)" "$STRATA_KVX_COMMIT"
 check "Dockerfile.strata STRATA_KVX_PATCH_SHA256" "$(sed -n 's/^ARG STRATA_KVX_PATCH_SHA256=//p' docker/Dockerfile.strata)" "$STRATA_KVX_PATCH_SHA256"
 check "Dockerfile.strata GFX906_ROCM_BASE" "$(sed -n 's/^ARG GFX906_ROCM_BASE=//p' docker/Dockerfile.strata)" "$GFX906_ROCM_BASE"
 check "Dockerfile.rocm GFX906_ROCM_BASE" "$(sed -n 's/^ARG GFX906_ROCM_BASE=//p' docker/Dockerfile.rocm)" "$GFX906_ROCM_BASE"
+check "Dockerfile.colibri GFX906_ROCM_BASE" "$(sed -n 's/^ARG GFX906_ROCM_BASE=//p' docker/Dockerfile.colibri)" "$GFX906_ROCM_BASE"
 check "Dockerfile.strata-cuda STRATA_CUDA_IMAGE" "$(sed -n 's/^ARG STRATA_CUDA_IMAGE=//p' docker/Dockerfile.strata-cuda)" "$STRATA_CUDA_IMAGE"
 v=${STRATA_VERSION#v}
 # Upstream's image (<repo>:<version>-cuda13@sha256:...) or the local one

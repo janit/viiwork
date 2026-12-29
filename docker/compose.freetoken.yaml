@@ -20,7 +20,7 @@ services:
         VERSION: dev
         # Pin the toolkit the kernels are JIT-compiled against. Must be a
         # *devel* image — see the Dockerfile.
-        CUDA_TAG: 13.3.1-devel-ubuntu24.04
+        CUDA_TAG: 13.4.3-devel-ubuntu24.04
         # Where the engine comes from: pypi for a tagged release, nightly for
         # upstream's latest build of main, which some model families need
         # because releases are rare. See the Dockerfile.

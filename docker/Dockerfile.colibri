@@ -33,8 +33,8 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
 
 FROM ${GFX906_ROCM_BASE}
-ARG COLIBRI_VERSION=v2.4.0
-ARG COLIBRI_COMMIT=3f367b9bd0b426db1856948c0df94219e1b1a0b7
+ARG COLIBRI_VERSION=v2.5.0
+ARG COLIBRI_COMMIT=250de8cee0a18a2fb5c4fb6ce5cf5a0d8532b5ca
 ARG COLIBRI_TARGETS=qwen38
 # Compile jobs: a node serving live lanes beside the build loses health
 # checks to an uncapped compile.
@@ -47,11 +47,6 @@ RUN apt-get update \
 
 RUN git clone --depth 1 --branch ${COLIBRI_VERSION} https://github.com/JustVugg/colibri /opt/colibri \
     && test "$(git -C /opt/colibri rev-parse HEAD)" = "${COLIBRI_COMMIT}"
-# colibri's HIP shim maps the CUDA runtime names its kernels use; v2.4.0's
-# cu_xb.cu added three it does not map. The patch is named for the release
-# and must be re-cut (or dropped, once upstream maps them) when it moves.
-COPY docker/colibri/hip-${COLIBRI_VERSION}.patch /tmp/hip.patch
-RUN git -C /opt/colibri apply /tmp/hip.patch
 WORKDIR /opt/colibri/c
 RUN make -j${JOBS} ${COLIBRI_TARGETS} HIP=1 HIP_ARCH=gfx906 ROCM_HOME=/opt/rocm \
     && for t in ${COLIBRI_TARGETS}; do test -x "$t"; done \

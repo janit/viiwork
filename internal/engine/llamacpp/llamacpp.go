@@ -181,14 +181,20 @@ func (e *Engine) Command(s engine.Spec) (engine.Command, error) {
 		args = append(args, "--mmproj", o.Mmproj)
 	}
 
-	// Operator args last, so their flag wins. One of them is translated: a
-	// --no-mmap written for a build that read it makes a build that only has
-	// --load-mode exit at argument parsing, under a config that did not
-	// change. The node knows which the binary reads.
+	// Operator args last, so their flag wins. The old mmap spellings are
+	// translated when the binary only has --load-mode: a config written for a
+	// build that read them must not exit at argument parsing after an image
+	// update. The node knows which spelling the binary reads.
 	for _, a := range s.Args {
-		if a == "--no-mmap" && facts.loadMode && !facts.noMmap {
-			args = append(args, "--load-mode", "none")
-			continue
+		if facts.loadMode && !facts.noMmap {
+			switch a {
+			case "--mmap":
+				args = append(args, "--load-mode", "mmap")
+				continue
+			case "--no-mmap":
+				args = append(args, "--load-mode", "none")
+				continue
+			}
 		}
 		args = append(args, a)
 	}

@@ -9,8 +9,8 @@ import (
 	"github.com/janit/viiwork/v2/internal/gpu"
 )
 
-// newTest is the engine with the host pinned: --help is the verified build's,
-// and the page-cache guard never runs (no file, no size).
+// newTest uses the current capability baseline, and the page-cache guard
+// never runs (no file, no size).
 func newTest() *Engine {
 	e := New()
 	e.help = func(string) helpFacts { return pinnedBuild }

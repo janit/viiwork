@@ -681,7 +681,7 @@ second shard is the n-gram table alone (10.7 GiB, IQ4_NL).
 
 | Engine | Runs it | How |
 |---|---|---|
-| `llamacpp` | yes, b12969 or later | the pin, b13709 |
+| `llamacpp` | yes, b12969 or later | source/Mac pin b13793; prebuilt server images b13741 |
 | `strata` | yes, since Strata 0.2.26 | the release's `q4_lite` engine: `/opt/strata/build-906-q4` (gfx906), the `q4_lite` shape package (CUDA) |
 | `freetoken` | no | not in a release (FreeToken PRs #980 and #981 are open) |
 | `vllm` | not in the pinned image | upstream publishes a separate `vllm/vllm-openai:qwen4` image |
@@ -893,7 +893,7 @@ experts bigger than the card":
   cannot be one of a backend's cards). `path` is a `.basalt` pack, one file
   with the weights, tokenizer, template, drafter and vision projector,
   published per model (Hugging Face `jesdga/*-Basalt`), not a GGUF. Experts
-  that do not fit on the card live in host RAM. The image pins v0.11.0 and
+  that do not fit on the card live in host RAM. The image pins v0.12.0 and
   builds the Qwen4 and Mistral 5 shapes (`make docker-basalt`).
 - **`colibri`** runs `coli serve` ([JustVugg/colibri](https://github.com/JustVugg/colibri)),
   a C engine that keeps hot experts on the card, warm ones in RAM and cold

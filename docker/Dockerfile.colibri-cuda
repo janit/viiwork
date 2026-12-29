@@ -16,8 +16,8 @@
 # numpy. The engine writes .coli_usage into the model directory: mount it
 # read-write or set USAGE_SAVE=0 in models[].env.
 
-ARG CUDA_TAG=13.3.1-devel-ubuntu24.04
-ARG CUDA_RUNTIME_TAG=13.3.1-runtime-ubuntu24.04
+ARG CUDA_TAG=13.4.3-devel-ubuntu24.04
+ARG CUDA_RUNTIME_TAG=13.4.3-runtime-ubuntu24.04
 
 FROM golang:1.27.4 AS go-build
 WORKDIR /src
@@ -28,8 +28,8 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=${VERSION}" -o /viiwork ./cmd/viiwork
 
 FROM nvidia/cuda:${CUDA_TAG} AS colibri-build
-ARG COLIBRI_VERSION=v2.4.0
-ARG COLIBRI_COMMIT=3f367b9bd0b426db1856948c0df94219e1b1a0b7
+ARG COLIBRI_VERSION=v2.5.0
+ARG COLIBRI_COMMIT=250de8cee0a18a2fb5c4fb6ce5cf5a0d8532b5ca
 ARG COLIBRI_TARGETS=qwen38
 ARG CUDA_ARCH=portable
 ARG JOBS=8

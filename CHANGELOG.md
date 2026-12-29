@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.20.3
+
+Dependency and engine pin update. No configuration or API change.
+
+- Go modules and the nested browser-check module updated.
+- llama.cpp source and macOS pin `b13793`; prebuilt CUDA and Vulkan server
+  images use `b13741`, the newest release with both.
+- colibri `v2.5.0` (its obsolete HIP compatibility patch removed) and Basalt
+  `v0.12.0`.
+- FreeToken, colibri and Basalt CUDA images use CUDA `13.4.3`; the fusion
+  Python base is `3.12.16`.
+- llama.cpp and SystemOne translate operator `--mmap` and `--no-mmap` to
+  `--load-mode` when running a binary that only supports the new spelling.
+- vLLM `v0.36.0`, FreeToken `0.2.5` and Strata `v0.2.44` were already current.
+
+Unit and multi-node integration suites pass.
+
 ## v2.20.2
 
 Code cleanup. No change in behaviour, configuration or the API, and nothing
